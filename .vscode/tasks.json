@@ -1,0 +1,42 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "启动 Slotbound（控制台 + 调试工具栏）",
+      "type": "shell",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\run.ps1", "-Console", "-Dev"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "启动 Slotbound（纯净原味模式）",
+      "type": "shell",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\run.ps1"],
+      "problemMatcher": []
+    },
+    {
+      "label": "重编译原生概率库 (slotbound_luck.dll)",
+      "type": "shell",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\tools\\build_native.ps1"],
+      "problemMatcher": []
+    },
+    {
+      "label": "运行自动化回归验收测试",
+      "type": "shell",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\verify.ps1"],
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "打包独立 Windows 发行版 (dist/Slotbound.exe)",
+      "type": "shell",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\tools\\package_release.ps1", "-DisableDevSwitches"],
+      "problemMatcher": []
+    }
+  ]
+}

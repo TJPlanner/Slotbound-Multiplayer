@@ -1,1 +1,53 @@
-# Slotbund-Multiplayer
+# Slotbound 二次开发源码工程（LÖVE 11.5 / LuaJIT 2.1）
+
+面向二次开发、调试与独立发行的 **Slotbound（v1.0.4 HOTFIX 2）** 模块化原生源码工程，基于 **LÖVE 11.5 (Windows x64) + LuaJIT 2.1 + ANGLE (Direct3D 11)**，内置完整运行库与原生 C 概率库源码，克隆后零配置即可直接运行、修改、编译与打包独立 Windows `.exe`。
+
+## 工程核心特点
+
+- **480 个独立模块化原生 Lua 源码**（11.90 MB / 488,880 行）：完整拆解原 8 个巨型合并文件为 **411 个独立子模块**（`effects/` 134、`combat/` 104、`unit_abilities/` 61、`projectiles/` 39、`enemy_skills/` 30、`widgets/` 27、`flow/` 11、`screen/` 5）+ 聚合入口；`0 goto`、`0` 装盒表、`0` 残留机器变量。
+- **高可读性语义命名 + 20 核心模块精修**：全工程已完成静态数据流语义命名，其中 20 个高频核心玩法与基础设施模块（`machines`、`power`、`luck`、`slot`、`sim`、`promotion`、`run_save`、`discovery`、`postprocess`、`alpha_ray_glow`、`data/faction`、`data/safe_lua_table`、`data/font_resolver`、`release_integrity`、`conf`、`unit_abilities/arrow_rain`、`projectiles/arrow_rain`、`combat/chain_casting`、`combat/bounty`、`combat/shield_break`）已完成作用域级精修与中文架构注释。
+- **原生 C 概率与保底库**：`native/slotbound_luck.c` 完整实现 9 个 `SbLuck*` / `SbPity*` 导出函数，支持通过脚本一键重编译至 `project/native/slotbound_luck.dll`。
+- **开箱即用二开工具链**：
+  - 内置 LÖVE 11.5 x64 + ANGLE 运行库（`runtime/love-11.5-win64/`），clone 后直接启动，兼容任意英文或中文路径；
+  - 内置 `project/.luarc.json`（LuaLS 智能补全与跳转）、`.vscode/tasks.json`（VS Code 一键启动/编译/验收/打包）；
+  - 内置可选 `F1~F5` 调试 HUD（`project/src/dev_tools.lua`，默认关闭零开销，传 `-Dev` 开启）与集中开发开关（`project/src/dev_config.lua`）；
+  - 内置独立打包脚本（`tools/package_release.ps1`），一键融合输出可分发的 `dist/Slotbound.exe`。
+
+## 快速上手
+
+在仓库根目录打开 PowerShell：
+
+```powershell
+.\run.ps1                                       # 启动纯净游戏窗口
+.\run.ps1 -Console                              # 带控制台日志窗口启动
+.\run.ps1 -Console -Dev                         # 带控制台 + F1~F5 二开调试 HUD 启动
+.\verify.ps1                                    # 480 文件编译检查 + 2,000 帧实机集成验收
+.\tools\build_native.ps1                        # 重编译原生概率/保底库 (project/native/slotbound_luck.dll)
+.\tools\package_release.ps1 -DisableDevSwitches # 一键打包独立 Windows 发行版至 dist/Slotbound.exe
+```
+
+> 使用 VS Code 打开仓库后，直接按 `Ctrl+Shift+B` 即可触发默认的“控制台 + 调试 HUD”启动任务。
+
+## 仓库目录结构
+
+```text
+project/                    游戏源码与全量资源（Lua、贴图、音频、字体、13 国语言 JSON）
+  conf.lua / main.lua       窗口配置与主循环入口
+  .luarc.json               LuaLS 语言服务配置
+  native/slotbound_luck.dll 预编译原生概率与保底动态库
+  src/dev_config.lua        本地开发开关（去完整性锁定、隔离存档、离线模式、中文路径适配）
+  src/dev_tools.lua         可选 F1~F5 调试工具栏
+native/slotbound_luck.c     原生概率与保底 C 源码
+runtime/love-11.5-win64/    LÖVE 11.5 Windows x64 + ANGLE 运行库及开源许可证
+tools/                      原生编译、独立打包与自动化回归验证脚本
+analysis/                   480 模块索引与只读 JSON 数值速查表
+run.ps1 / verify.ps1        一键启动与一键回归验收脚本
+```
+
+## 文档导读
+
+- **工程交接总文档（交付范围、验收基线、开发开关与后续改造备忘）**：[交接文档.md](交接文档.md)
+- **改数值 / 加技能 / 加敌人 / 加特效 / 打包发版实战地图**：[二次开发指南.md](二次开发指南.md)
+- **工程结构与模块说明**：[工程还原说明.md](工程还原说明.md)
+- **底层构造、拆包清单与性能基线**：[游戏构造分析.md](游戏构造分析.md)
+- **480 个源码模块完整索引**：[analysis/模块索引.md](analysis/模块索引.md)

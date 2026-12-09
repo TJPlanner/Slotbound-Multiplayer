@@ -1,0 +1,16 @@
+dist/
+*.log
+*.swp
+.DS_Store
+Thumbs.db
+project/errorlog.txt
+project/native/*.obj
+project/native/*.lib
+project/native/*.exp
+project/native/*.pdb
+analysis/verify_*.png
+analysis/verify_smoke_runtime.log
+analysis/verify_smoke_report.lua
+analysis/source_equivalence_report.json
+__pycache__/
+*.pyc

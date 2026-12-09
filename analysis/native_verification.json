@@ -1,0 +1,17 @@
+{
+  "method": "Unicorn x64 original instructions vs reconstructed C DLL",
+  "seed": 2226700,
+  "passed": true,
+  "cases": {
+    "SbLuckAbi": 6,
+    "SbLuckChance": 1500,
+    "SbLuckChoose": 1500,
+    "SbPityReset": 1500,
+    "SbPityImport": 1500,
+    "SbPityNote": 1500,
+    "SbPityFinish": 1500,
+    "SbPityEligible": 1500,
+    "SbPityForce": 1500
+  },
+  "total": 12006
+}
