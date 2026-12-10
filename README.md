@@ -70,9 +70,13 @@ python3 tools/build_web_menu.py --solo-smoke
 SLOTBOUND_WEB_SOLO_SMOKE=1 node --test tools/verify_web_menu.cjs
 ```
 
-The smoke seeds local randomness and calls the existing Lua input handlers
-after starting a fresh Stage 1 run. Its test hook is not in either normal
-artifact.
+In the browser tutorial, left-click the Archer to pin its traits panel, then
+hover the glowing trait icon until the tutorial advances.
+
+The smoke starts at the post-absorb tutorial step and uses real Chromium
+pointer input to pin the Archer panel and hover the trait. It then seeds a
+fresh Stage 1 run and uses the Lua input handlers to settle the first wave.
+Its test hook is not in either normal artifact.
 
 ## 仓库目录结构
 

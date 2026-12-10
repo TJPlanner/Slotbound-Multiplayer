@@ -3,6 +3,49 @@ local step = "menu"
 local frames = 0
 local spins = 0
 local waveOutcome
+local tutorial = require("src.ui.tutorial")
+local imprint = require("src.ui.imprint")
+local archer
+local archerPinned
+
+local function signalPosition(signal, x, y)
+	print(("%s %.2f %.2f"):format(signal, x * screenScale + screenOffsetX, y * screenScale + screenOffsetY))
+end
+
+local function signalArcherPosition()
+	local xHit, yHit, distance
+	local _, centerX, centerY = battlefield:rosterSpriteHit(archer, "A", archer.x, archer.y)
+	for y = archer.y - 32, archer.y + 32, 2 do
+		for x = archer.x - 32, archer.x + 32, 2 do
+			local candidate = tooltip:probeUnit(battlefield, x, y)
+			if candidate and candidate.ref == archer then
+				local d = (x - centerX)^2 + (y - centerY)^2
+				if not distance or d < distance then
+					xHit, yHit, distance = x, y, d
+				end
+			end
+		end
+	end
+	assert(xHit, "no hittable Archer sprite")
+	signalPosition("SLOTBOUND_WEB_TRAIT_ARCHER", xHit, yHit)
+end
+
+local function startTraitInspection()
+	love.math.setRandomSeed(2226700)
+	math.randomseed(2226700)
+	ui.menuSettings.tutorialEnabled = false
+	beginRunFromMenuSelection(1, 1, false, "nudge", false)
+	battlefield:spawn("A", 1, { grade = "normal" })
+	step, frames = "intro", 0
+end
+
+local function finishAbsorb()
+	archer = assert(battlefield.rosterUnits[1], "missing tutorial Archer")
+	local _, state = debug.getupvalue(tutorial.getStep, 1)
+	state.running, state.step, state.archerRosterIndex = true, STEP_ABSORB_MODAL, 1
+	assert(tutorial.onAbsorbCompleted(nil, { absorber = archer }), "trait inspection did not start")
+	step, frames = "inspect", 0
+end
 
 local function startRun()
 	local luck = require("src.game.luck")
@@ -27,10 +70,30 @@ local function startBattle()
 end
 
 function love.update(dt)
-	originalUpdate(1 / 20)
+	originalUpdate(step == "intro" and 1 / 10 or 1 / 20)
 	frames = frames + 1
 	if step == "menu" and frames == 30 then
-		startRun()
+		startTraitInspection()
+	elseif step == "intro" and battlefield.rosterUnits[1] and __slotCanStartBattleNow() then
+		finishAbsorb()
+	elseif step == "inspect" then
+		if frames == 30 then
+			signalArcherPosition()
+		elseif not archerPinned and tooltip.locked and tooltip.target and tooltip.target.ref == archer then
+			archerPinned = true
+			print("SLOTBOUND_WEB_TRAIT_ARCHER_PINNED")
+		elseif tutorial.isTraitInspectStep() and imprint._padOptionRects and imprint._padOptionRects[1] then
+			local rect = imprint._padOptionRects[1]
+			signalPosition("SLOTBOUND_WEB_TRAIT_ICON", rect.x + rect.w / 2, rect.y + rect.h / 2)
+			step, frames = "trait", 0
+		end
+	elseif step == "trait" then
+		assert(tooltip.locked and tooltip.target and tooltip.target.ref == archer, "Archer panel lost its pin")
+		if tutorial.isFinalReadyStep() then
+			print("SLOTBOUND_WEB_TRAIT_COMPLETE")
+			tutorial.stop()
+			startRun()
+		end
 	elseif step == "spin" and frames % 30 == 0 then
 		love.keypressed("space")
 		if slot.spin and slot.spin.active then
@@ -52,4 +115,5 @@ function love.update(dt)
 	elseif step ~= "done" and frames > 1800 then
 		error("solo smoke stalled during " .. step)
 	end
+	assert((step ~= "inspect" and step ~= "trait") or frames < 900, "trait smoke stalled during " .. step)
 end

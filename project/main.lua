@@ -32652,6 +32652,16 @@ function love.mousepressed(a1, a2, a3)
 		elseif v16 then
 			-- block empty
 		elseif v17 then
+			if webMenu.enabled and a3 == 1 then
+				local hit = tooltip and tooltip:probeUnit(battlefield, vx, vy)
+
+				if hit and hit.kind == "roster" and Tutorial.isArcherUnit(hit.ref) then
+					tooltip:pinHoveredUnit(battlefield, hit)
+				end
+
+				return
+			end
+
 			local candidate4 = tooltip and tooltip.candidate
 			local v31 = candidate4 and candidate4.kind == "roster" and candidate4.ref or nil
 
