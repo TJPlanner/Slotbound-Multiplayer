@@ -26472,6 +26472,15 @@ function love.draw()
 		love.graphics.pop()
 	end
 
+	local webPauseRect = webMenu.pauseRect(ui, battlefield, phase, Tutorial, Mainmenu)
+	if webPauseRect then
+		love.graphics.push()
+		love.graphics.translate(screenOffsetX, screenOffsetY)
+		love.graphics.scale(screenScaleX or screenScale, screenScaleY or screenScale)
+		webMenu.drawPause(webPauseRect, ui, Language)
+		love.graphics.pop()
+	end
+
 	if Controller and Controller.drawGameOverlay then
 		Controller.drawGameOverlay()
 	end
@@ -32444,6 +32453,13 @@ function love.mousepressed(a1, a2, a3)
 
 	local vx, vy = toVirtual(a1, a2)
 
+	local webPauseRect = webMenu.pauseRect(ui, battlefield, phase, Tutorial, Mainmenu)
+	if a3 == 1 and webPauseRect and vx >= webPauseRect.x and vx <= webPauseRect.x + webPauseRect.w
+		and vy >= webPauseRect.y and vy <= webPauseRect.y + webPauseRect.h then
+		love.keypressed("escape")
+		return
+	end
+
 	if phase ~= "menu" and Mainmenu and Mainmenu.collection and Mainmenu.collection.isOpen() then
 		Mainmenu.collection.mousepressed(vx, vy, a3)
 
@@ -33151,7 +33167,8 @@ function love.mousepressed(a1, a2, a3)
 				active = true,
 				y = ui.virtual.H + 10,
 				targetY = v44,
-				prompt = Language.getText("pause_mainmenu_confirm", _G.currentGameLang or "ko")
+				prompt = webMenu.solo and webMenu.returnWarning(Language, _G.currentGameLang)
+					or Language.getText("pause_mainmenu_confirm", _G.currentGameLang or "ko")
 			}
 
 			if battlefield and battlefield.mode == "battle" and not battlefield.sandboxMode then

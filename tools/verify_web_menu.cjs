@@ -85,17 +85,66 @@ async function traitAndWaveFixture(page, canvas, signal) {
     canvas.click({ position }),
   ]);
   const completed = signal("SLOTBOUND_WEB_TRAIT_COMPLETE", 30000);
-  const [result] = await Promise.all([
-    signal("SLOTBOUND_WEB_SOLO_SETTLED ", 110000),
+  const [pause] = await Promise.all([
+    signal("SLOTBOUND_WEB_PAUSE_BUTTON ", 110000),
     completed,
     canvasPosition(canvas, icon).then((position) => canvas.hover({ position })),
   ]);
-  assert.match(result, /^SLOTBOUND_WEB_SOLO_SETTLED (victory|defeat)$/);
-  return result;
+  return pause;
+}
+
+async function click(canvas, message, hover = false) {
+  const position = await canvasPosition(canvas, message);
+  if (hover) {
+    await canvas.hover({ position });
+    await canvas.page().waitForTimeout(200);
+  }
+  await canvas.click({ position });
+}
+
+async function pauseAndReturn(page, canvas, signal, pause) {
+  const clock = signal("SLOTBOUND_WEB_PAUSED_CLOCK ");
+  const continued = signal("SLOTBOUND_WEB_CONTINUE ", 30000);
+  await click(canvas, pause);
+  await clock;
+  const continueButton = await continued;
+  const resumed = signal("SLOTBOUND_WEB_RESUMED");
+  const advanced = signal("SLOTBOUND_WEB_CLOCK_ADVANCED");
+  const nextPause = signal("SLOTBOUND_WEB_PAUSE_BUTTON ");
+  await click(canvas, continueButton, true);
+  await resumed;
+  await advanced;
+  const battlePause = await nextPause;
+  const toMenu = signal("SLOTBOUND_WEB_TO_MENU ", 30000);
+  await click(canvas, battlePause);
+  const locked = signal("SLOTBOUND_WEB_LOCKED_OK ", 30000);
+  await click(canvas, await toMenu, true);
+  const dismissed = signal("SLOTBOUND_WEB_LOCK_DISMISSED", 30000);
+  await click(canvas, await locked);
+  await dismissed;
+  const escaped = signal("SLOTBOUND_WEB_ESCAPE_RESUMED");
+  const settled = signal("SLOTBOUND_WEB_SOLO_SETTLED ", 110000);
+  const betweenPause = signal("SLOTBOUND_WEB_PAUSE_BUTTON ", 110000);
+  await page.keyboard.press("Escape");
+  await escaped;
+  assert.equal(await settled, "SLOTBOUND_WEB_SOLO_SETTLED victory");
+  const betweenMenu = signal("SLOTBOUND_WEB_TO_MENU ", 30000);
+  await click(canvas, await betweenPause);
+  const cancel = signal("SLOTBOUND_WEB_CANCEL ", 30000);
+  await click(canvas, await betweenMenu, true);
+  const again = signal("SLOTBOUND_WEB_TO_MENU ", 30000);
+  await click(canvas, await cancel);
+  const confirm = signal("SLOTBOUND_WEB_CONFIRM ", 30000);
+  await click(canvas, await again, true);
+  const play = signal("SLOTBOUND_WEB_RETURNED_PLAY ", 30000);
+  await click(canvas, await confirm);
+  const interactive = signal("SLOTBOUND_WEB_RETURNED_INTERACTIVE", 30000);
+  await click(canvas, await play);
+  await interactive;
 }
 
 const scenario = soloSmoke
-  ? "Slotbound enters the tutorial, drags and absorbs a guided victim, inspects traits, and settles a local wave in a cross-origin iframe"
+  ? "Slotbound enters the tutorial, inspects traits, pauses a wave and returns to an interactive menu"
   : "Slotbound opens and closes its actual settings menu in a cross-origin iframe";
 test(scenario, { timeout: soloSmoke ? 240000 : 65000 }, async (t) => {
   const server = createServer(serve);
@@ -129,8 +178,9 @@ test(scenario, { timeout: soloSmoke ? 240000 : 65000 }, async (t) => {
   if (soloSmoke) {
     await guidedEntry(page, canvas, signal, `http://127.0.0.1:${server.address().port}`);
     t.diagnostic("Guided Stage 1 Nudge entry reached the drawn Start/Skip prompt");
-    const result = await traitAndWaveFixture(page, canvas, signal);
-    t.diagnostic(`Guided absorb and trait fixture completed; separate first wave: ${result}`);
+    const pause = await traitAndWaveFixture(page, canvas, signal);
+    await pauseAndReturn(page, canvas, signal, pause);
+    t.diagnostic("Guided absorb and trait fixture, battle pause and return-to-menu checks completed");
     assert.deepEqual(errors, []);
     return;
   }

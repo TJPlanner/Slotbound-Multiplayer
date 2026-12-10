@@ -14,6 +14,9 @@ local guided = "play"
 local guidedFrames = 0
 local promptDrawn = false
 local modalSignaled = false
+local webMenu = require("src.web_menu_build")
+local pauseStage
+local pausedClock
 
 local function signalPosition(signal, x, y)
 	print(("%s %.2f %.2f"):format(signal, x * (screenScaleX or screenScale) + screenOffsetX, y * (screenScaleY or screenScale) + screenOffsetY))
@@ -145,8 +148,108 @@ local function startBattle()
 	step, frames = "battle", 0
 end
 
+local function signalPause()
+	local rect = webMenu.pauseRect(ui, battlefield, phase, tutorial, menu)
+	if rect then
+		signalRect("SLOTBOUND_WEB_PAUSE_BUTTON", rect)
+		return true
+	end
+end
+
+local function signalRope(name, index, config, image)
+	local ropes = ui.pauseOverlay.buttonRopes
+	local positions = {}
+	for _, p in ipairs(ropes.positions) do positions[#positions + 1] = p end
+	table.sort(positions, function(a, b) return a.x < b.x end)
+	local p = positions[index]
+	local scale = config.scale or 1
+	local x = math.floor((p.x or 0) + (ropes.offsetX or 0) + (config.offsetX or 0) + 0.5)
+	local y = math.floor((p.y or 0) + (ropes.offsetY or 0) + (ui.pauseOverlayState.y or 0) + (config.offsetY or 0) + 0.5)
+	if config.alignCenterX then x = math.floor(x - image:getWidth() * scale * 0.5 + 0.5) end
+	local hit = require("src.ui.widgets").rope_button.hit
+	for py = math.floor(image:getHeight() / 4), math.floor(image:getHeight() * 3 / 4) do
+		for px = math.floor(image:getWidth() / 4), math.floor(image:getWidth() * 3 / 4) do
+			local hx, hy = x + (px + 0.5) * scale, y + (py + 0.5) * scale
+			if hit(image, image, hx, hy, x, y, scale, config.hoverDropPx, ropes.motion) then
+				signalPosition(name, hx, hy)
+				return
+			end
+		end
+	end
+	error("no hittable pause rope " .. name)
+end
+
+local function observeBattlePause()
+	local state = ui.pauseOverlayState
+	local confirm = ui._restartConfirm
+	local overlay = ui.pauseOverlay
+	local images = loadedAssets.ui
+	if pauseStage == "battle" and battlefield.mode == "battle" and signalPause() then
+		pauseStage = "open1"
+	elseif pauseStage == "open1" and state.active then
+		pausedClock = battlefield._waveTimeAcc
+		pauseStage, frames = "paused1", 0
+	elseif pauseStage == "paused1" and frames >= 40 and math.abs((state.y or 0) - (overlay.visibleY or 0)) < 2 then
+		assert(battlefield._waveTimeAcc == pausedClock, "battle advanced while paused")
+		print("SLOTBOUND_WEB_PAUSED_CLOCK " .. tostring(pausedClock))
+		signalRope("SLOTBOUND_WEB_CONTINUE", 1, overlay.playButtonDark, images.playButtonDarkData)
+		pauseStage = "resume1"
+	elseif pauseStage == "resume1" and not state.active then
+		print("SLOTBOUND_WEB_RESUMED")
+		pauseStage = "advance"
+	elseif pauseStage == "advance" and battlefield._waveTimeAcc > pausedClock and signalPause() then
+		print("SLOTBOUND_WEB_CLOCK_ADVANCED")
+		pauseStage = "open2"
+	elseif pauseStage == "open2" and state.active and math.abs((state.y or 0) - (overlay.visibleY or 0)) < 2 then
+		signalRope("SLOTBOUND_WEB_TO_MENU", 4, overlay.toMainMenuButtonDark, images.toMainMenuButtonDarkData)
+		pauseStage = "locked"
+	elseif pauseStage == "locked" and confirm and confirm.active and confirm.action == "mainmenu_locked"
+		and confirm.rectNo and math.abs(confirm.y - confirm.targetY) < 2 then
+		assert(battlefield.mode == "battle" and not confirm.rectYes, "battle lock missing")
+		signalRect("SLOTBOUND_WEB_LOCKED_OK", confirm.rectNo)
+		pauseStage = "dismiss"
+	elseif pauseStage == "dismiss" and confirm and not confirm.active then
+		assert(state.active and battlefield.mode == "battle", "locked return changed run")
+		print("SLOTBOUND_WEB_LOCK_DISMISSED")
+		pauseStage = "escape"
+	elseif pauseStage == "escape" and not state.active then
+		print("SLOTBOUND_WEB_ESCAPE_RESUMED")
+		pauseStage = "settle"
+	end
+end
+
+local function observeBetweenPause()
+	local state = ui.pauseOverlayState
+	local confirm = ui._restartConfirm
+	local overlay = ui.pauseOverlay
+	local images = loadedAssets.ui
+	if pauseStage == "between" and signalPause() then
+		pauseStage = "between_open"
+	elseif pauseStage == "between_open" and state.active and math.abs((state.y or 0) - (overlay.visibleY or 0)) < 2 then
+		signalRope("SLOTBOUND_WEB_TO_MENU", 4, overlay.toMainMenuButtonDark, images.toMainMenuButtonDarkData)
+		pauseStage = "confirm_cancel"
+	elseif (pauseStage == "confirm_cancel" or pauseStage == "confirm_yes") and confirm and confirm.active
+		and confirm.action == "mainmenu" and confirm.rectNo and confirm.rectYes
+		and math.abs(confirm.y - confirm.targetY) < 2 then
+		assert(confirm.prompt == "Return to main menu? Progress will not be saved.", "no-save warning missing")
+		signalRect(pauseStage == "confirm_cancel" and "SLOTBOUND_WEB_CANCEL" or "SLOTBOUND_WEB_CONFIRM", pauseStage == "confirm_cancel" and confirm.rectNo or confirm.rectYes)
+		pauseStage = pauseStage == "confirm_cancel" and "cancelled" or "returned"
+	elseif pauseStage == "cancelled" and confirm and not confirm.active then
+		assert(state.active and phase ~= "menu", "cancel left paused run")
+		signalRope("SLOTBOUND_WEB_TO_MENU", 4, overlay.toMainMenuButtonDark, images.toMainMenuButtonDarkData)
+		pauseStage = "confirm_yes"
+	elseif pauseStage == "returned" and phase == "menu" and menu.buttons[1].rect and menu.inputCooldown == 0 then
+		signalRect("SLOTBOUND_WEB_RETURNED_PLAY", menu.buttons[1].rect)
+		pauseStage = "menu_play"
+	elseif pauseStage == "menu_play" and mode.isOpen() then
+		print("SLOTBOUND_WEB_RETURNED_INTERACTIVE")
+		pauseStage, step = "done", "done"
+	end
+end
+
 function love.update(dt)
-	originalUpdate(step == "menu" and dt or step == "intro" and 1 / 10 or 1 / 20)
+	originalUpdate(step == "menu" and dt or step == "intro" and 1 / 10
+		or (step == "battle" and pauseStage ~= "settle" and not ui.pauseOverlayState.active and 1 / 200 or 1 / 20))
 	frames = frames + 1
 	if step == "menu" then
 		observeGuided()
@@ -193,6 +296,7 @@ function love.update(dt)
 	elseif step == "resolve" and frames >= 45 and __slotCanStartBattleNow() then
 		if #battlefield.rosterSymbols > 0 then
 			startBattle()
+			pauseStage = "battle"
 		else
 			assert(spins < 4, "four spins did not produce a roster")
 			step, frames = "spin", 0
@@ -201,9 +305,12 @@ function love.update(dt)
 		assert(waveOutcome.waveId == 1 and type(waveOutcome.victory) == "boolean", "invalid wave result")
 		assert(waveOutcome.duration > 0 and battlefield.mode ~= "battle", "wave did not settle")
 		print("SLOTBOUND_WEB_SOLO_SETTLED " .. (waveOutcome.victory and "victory" or "defeat"))
-		step = "done"
+		assert(waveOutcome.victory, "seeded wave did not allow between-battles return")
+		step, pauseStage, frames = "between", "between", 0
 	elseif step ~= "done" and frames > 1800 then
 		error("solo smoke stalled during " .. step)
 	end
+	if step == "battle" then observeBattlePause() end
+	if step == "between" then observeBetweenPause() end
 	assert((step ~= "inspect" and step ~= "trait") or frames < 900, "trait smoke stalled during " .. step)
 end

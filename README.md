@@ -59,6 +59,9 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/web-solo
 This opt-in build enables the original local game loop with a portable Lua
 luck and pity backend. It does not connect to a server, persist progress, or
 preload desktop gameplay audio. The default build remains menu-only.
+The in-canvas Pause button opens the normal pause overlay. Continue or Escape
+resumes. Returning to the menu is locked during battle; between battles the
+confirmation warns that progress will not be saved.
 
 To compare the Lua backend with the C reference, run
 `python3 tools/verify_web_luck.py` on Linux with `cc` and `lua5.1` installed
@@ -78,8 +81,10 @@ difficulty selection to reach the drawn tutorial Start/Skip prompt in a fresh
 Nudge run. It does not automate the full tutorial. Afterwards a separate
 guided absorb fixture seeds an Archer and Spearman at the drag step, then uses
 real pointer input to drag and confirm the absorb, pin the Archer panel and
-hover the trait. It then seeds another Stage 1 run and uses the Lua input
-handlers to settle the first wave. Its test hook is not in either normal artifact.
+hover the trait. It then seeds another Stage 1 run and uses Lua input handlers
+to start the first wave. Chromium tests pausing, resuming, the battle return
+lock, and cancel/confirm return between battles. Its test hook is not in either
+normal artifact.
 
 ## 仓库目录结构
 
