@@ -1445,7 +1445,9 @@ Stage1Bgm = Stage1Bgm or {
 }
 
 function ensureStage1Bgm()
+	if not webMenu.prepareStageBgm(1, Stage1Bgm) then return end
 	ensureStreamingBgm(Stage1Bgm, "audio/soundtrack/stage1.mp3")
+	webMenu.reportStageBgm(1, Stage1Bgm)
 end
 
 Stage2Bgm = Stage2Bgm or {
@@ -1454,7 +1456,9 @@ Stage2Bgm = Stage2Bgm or {
 }
 
 function ensureStage2Bgm()
+	if not webMenu.prepareStageBgm(2, Stage2Bgm) then return end
 	ensureStreamingBgm(Stage2Bgm, "audio/soundtrack/stage2.mp3")
+	webMenu.reportStageBgm(2, Stage2Bgm)
 end
 
 Stage3Bgm = Stage3Bgm or {
@@ -1463,7 +1467,9 @@ Stage3Bgm = Stage3Bgm or {
 }
 
 function ensureStage3Bgm()
+	if not webMenu.prepareStageBgm(3, Stage3Bgm) then return end
 	ensureStreamingBgm(Stage3Bgm, "audio/soundtrack/stage3.mp3")
+	webMenu.reportStageBgm(3, Stage3Bgm)
 end
 
 Stage4Bgm = Stage4Bgm or {
@@ -1472,7 +1478,9 @@ Stage4Bgm = Stage4Bgm or {
 }
 
 function ensureStage4Bgm()
+	if not webMenu.prepareStageBgm(4, Stage4Bgm) then return end
 	ensureStreamingBgm(Stage4Bgm, "audio/soundtrack/stage4.mp3")
+	webMenu.reportStageBgm(4, Stage4Bgm)
 end
 
 Stage5Bgm = Stage5Bgm or {
@@ -1481,7 +1489,9 @@ Stage5Bgm = Stage5Bgm or {
 }
 
 function ensureStage5Bgm()
+	if not webMenu.prepareStageBgm(5, Stage5Bgm) then return end
 	ensureStreamingBgm(Stage5Bgm, "audio/soundtrack/stage5.mp3")
+	webMenu.reportStageBgm(5, Stage5Bgm)
 end
 
 Stage6Bgm = Stage6Bgm or {
@@ -1490,7 +1500,9 @@ Stage6Bgm = Stage6Bgm or {
 }
 
 function ensureStage6Bgm()
+	if not webMenu.prepareStageBgm(6, Stage6Bgm) then return end
 	ensureStreamingBgm(Stage6Bgm, "audio/soundtrack/stage6.mp3")
+	webMenu.reportStageBgm(6, Stage6Bgm)
 end
 
 BattleBgm = BattleBgm or {
@@ -2716,6 +2728,7 @@ function startMenuPlayTransition(a1, a2, a3)
 
 	local v3 = math.max(1, math.floor(v1))
 
+	webMenu.selectStageMusic(v3)
 	menuPlayTransition.stage = v3
 	menuPlayTransition.difficulty = difficulty
 	menuPlayTransition.resume = valType and v2 ~= nil
@@ -28261,6 +28274,7 @@ function drawStageIntroBanner()
 end
 
 function love.update(a1)
+	webMenu.updateStageMusic(phase, menuPlayTransition.active)
 	if MainMenuLeakMonitor then
 		MainMenuLeakMonitor.countUpdate(a1)
 		MainMenuLeakMonitor.update()

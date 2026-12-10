@@ -469,7 +469,45 @@ local function observeBetweenPause()
 		pauseStage = "menu_play"
 	elseif pauseStage == "menu_play" and mode.isOpen() then
 		print("SLOTBOUND_WEB_RETURNED_INTERACTIVE")
-		pauseStage, step = "done", "done"
+		pauseStage, step, frames = "done", "retry_mode", 0
+	end
+end
+
+local function observeRetry()
+	local select = menu.stageSelect
+	if step == "retry_mode" and mode.isOpen() and mode.state.phase == "idle" then
+		mode.padTargets(function(rect)
+			if rect.id == "mode1" then
+				signalRect("SLOTBOUND_WEB_RETRY_CAMPAIGN", rect)
+				step = "retry_stage"
+			end
+		end)
+	elseif step == "retry_stage" and select.active and select.phase == "idle"
+		and select.stageRects and select.stageRects[1] then
+		signalRect("SLOTBOUND_WEB_RETRY_STAGE", select.stageRects[1])
+		step = "retry_difficulty"
+	elseif step == "retry_difficulty" and select.diffActive and select.selectedStage == 1
+		and select.diffRects and select.diffRects[1] and not select.diffRects[1].hidden
+		and select.diffAppearProg and (select.diffAppearProg[1] or 0) >= 0.99 then
+		signalRect("SLOTBOUND_WEB_RETRY_DIFFICULTY", select.diffRects[1])
+		step = "retry_follow"
+	elseif step == "retry_follow" or step == "retry_after_confirm" then
+		local confirm = menu.exitConfirm
+		local machine = require("src.ui.flow").machine_select
+		if confirm and confirm.active and confirm.action == "newrun" and confirm.rectYes
+			and math.abs(confirm.y - confirm.targetY) < 2 and step == "retry_follow" then
+			signalRect("SLOTBOUND_WEB_RETRY_CONFIRM", confirm.rectYes)
+			step = "retry_after_confirm"
+		elseif select.machineActive and machine.state.active and machine.state.phase == "idle" then
+			machine.padTargets(function(rect)
+				if rect.id == "machine1" then
+					signalRect("SLOTBOUND_WEB_RETRY_MACHINE", rect)
+					step = "done"
+				end
+			end)
+		elseif menuPlayTransition.active then
+			step = "done"
+		end
 	end
 end
 
@@ -542,5 +580,6 @@ function love.update(dt)
 	end
 	if step == "battle" then observeBattlePause() end
 	if step == "between" then observeBetweenPause() end
+	if step:match("^retry_") then observeRetry() end
 	assert((step ~= "inspect" and step ~= "trait") or frames < 900, "trait smoke stalled during " .. step)
 end

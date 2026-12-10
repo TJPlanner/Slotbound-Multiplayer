@@ -4,6 +4,48 @@ local solo = filesystem and filesystem.getInfo("web-solo.flag", "file") ~= nil
 local M = { enabled = menuOnly or solo, menuOnly = menuOnly, solo = solo }
 
 local announced = false
+local stageMusicRun = false
+local stageMusicStage
+
+function M.selectStageMusic(stage)
+	if not solo or stage < 1 or stage > 6 then return end
+	local bgm = _G["Stage" .. stage .. "Bgm"]
+	if bgm and not bgm.src then
+		bgm.loadDisabled, bgm.nextAttempt, bgm.loadAttempts, bgm.webFailureAttempt = false, 0, 0, 0
+	end
+	stageMusicRun = true
+	stageMusicStage = stage
+	print(("SLOTBOUND_STAGE_MUSIC_SELECT %d %s"):format(stage, filesystem.getSaveDirectory()))
+end
+
+function M.updateStageMusic(phase, transitioning)
+	if not solo or not stageMusicRun then return end
+	if phase == "menu" and not transitioning then
+		stageMusicRun = false
+		stageMusicStage = nil
+		print("SLOTBOUND_STAGE_MUSIC_CANCEL")
+	end
+end
+
+function M.prepareStageBgm(stage, bgm)
+	if not solo then return true end
+	if not bgm.src and stage ~= stageMusicStage then return false end
+	local path = ("slotbound-stage%d.mp3"):format(stage)
+	if not filesystem.getInfo(path, "file") then return false end
+	bgm.path = path
+	return true
+end
+
+function M.reportStageBgm(stage, bgm)
+	if not solo then return end
+	if bgm.src and not bgm.webReported then
+		bgm.webReported = true
+		print(("SLOTBOUND_STAGE_MUSIC_SOURCE %d"):format(stage))
+	elseif not bgm.src and (bgm.loadAttempts or 0) > (bgm.webFailureAttempt or 0) then
+		bgm.webFailureAttempt = bgm.loadAttempts
+		print(("SLOTBOUND_STAGE_MUSIC_SOURCE_FAILED %d"):format(stage))
+	end
+end
 
 function M.pauseRect(ui, battlefield, phase, tutorial, menu)
 	if not solo or not ui or not ui.virtual or not ui.pauseOverlayState or not battlefield

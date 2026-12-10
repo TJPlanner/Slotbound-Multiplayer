@@ -1,5 +1,8 @@
 const assert = require("node:assert/strict");
-const { createReadStream } = require("node:fs");
+const { createReadStream, readFileSync, readdirSync, statSync } = require("node:fs");
+const { createHash } = require("node:crypto");
+const { spawnSync } = require("node:child_process");
+const { runInNewContext } = require("node:vm");
 const { createServer } = require("node:http");
 const { join } = require("node:path");
 const { test } = require("node:test");
@@ -18,19 +21,20 @@ const assets = {
   "/theme/bg.png": "image/png",
 };
 
-function serve(request, response) {
+function serve(request, response, directory = output) {
   if (request.url === "/") {
     const port = request.socket.localPort;
     response.writeHead(200, { "Content-Type": "text/html" });
     response.end(`<link rel="icon" href="data:,"><iframe title="Slotbound" width="1360" height="900" sandbox="allow-scripts allow-same-origin" src="http://localhost:${port}/index.html"></iframe>`);
     return;
   }
-  const type = assets[request.url];
+  const type = assets[request.url] || (soloSmoke && /^\/stage-music\/stage[1-6]-[a-f0-9]{64}\.mp3$/.test(request.url) ? "audio/mpeg" : null)
+    || (soloSmoke && request.url === "/web_stage_music.js" ? "text/javascript" : null);
   if (!type) {
     response.writeHead(404).end();
     return;
   }
-  const file = createReadStream(join(__dirname, "../dist", output, request.url));
+  const file = createReadStream(join(__dirname, "../dist", directory, request.url));
   file.once("error", (error) => response.writeHead(error.code === "ENOENT" ? 404 : 500).end());
   file.once("open", () => file.pipe(response.writeHead(200, { "Content-Type": type })));
 }
@@ -43,7 +47,7 @@ async function canvasPosition(canvas, message) {
   }), [x, y]);
 }
 
-async function guidedEntry(page, canvas, signal, url) {
+async function guidedEntry(page, canvas, signal, url, beforeSelection = () => {}) {
   const [play] = await Promise.all([signal("SLOTBOUND_WEB_GUIDED_PLAY ", 45000), page.goto(url)]);
   assert.equal(await canvas.evaluate(() => globalThis.crossOriginIsolated), false);
   async function clickAndWait(current, next, timeout = 30000) {
@@ -54,6 +58,7 @@ async function guidedEntry(page, canvas, signal, url) {
   const campaign = await clickAndWait(play, "SLOTBOUND_WEB_GUIDED_CAMPAIGN ");
   const stage = await clickAndWait(campaign, "SLOTBOUND_WEB_GUIDED_STAGE ");
   const difficulty = await clickAndWait(stage, "SLOTBOUND_WEB_GUIDED_DIFFICULTY ");
+  beforeSelection();
   const prompt = await clickAndWait(difficulty, "SLOTBOUND_WEB_GUIDED_PROMPT ", 90000);
   return prompt;
 }
@@ -173,6 +178,21 @@ async function click(canvas, message, hover = false) {
   await canvas.click({ position });
 }
 
+async function retrySelection(page, canvas, difficulty) {
+  const next = () => page.waitForEvent("console", {
+    predicate: (message) => /^(SLOTBOUND_WEB_RETRY_CONFIRM |SLOTBOUND_WEB_RETRY_MACHINE |SLOTBOUND_STAGE_MUSIC_SELECT 1 )/.test(message.text()),
+    timeout: 90000,
+  });
+  let observed = next();
+  await click(canvas, difficulty);
+  while (true) {
+    const message = (await observed).text();
+    if (message.startsWith("SLOTBOUND_STAGE_MUSIC_SELECT")) return;
+    observed = next();
+    await click(canvas, message);
+  }
+}
+
 async function pauseAndReturn(page, canvas, signal, pause) {
   const clock = signal("SLOTBOUND_WEB_PAUSED_CLOCK ", 60000);
   const continued = signal("SLOTBOUND_WEB_CONTINUE ", 90000);
@@ -217,8 +237,99 @@ async function pauseAndReturn(page, canvas, signal, pause) {
 const scenario = soloSmoke
   ? "Slotbound enters the tutorial, inspects traits, pauses a wave and returns to an interactive menu"
   : "Slotbound opens and closes its actual settings menu in a cross-origin iframe";
+
+if (soloSmoke) test("split stage assets preserve bytes and startup archive layout", () => {
+  const dir = join(__dirname, "../dist", output);
+  const names = readdirSync(join(dir, "stage-music"));
+  assert.equal(names.length, 6);
+  for (let stage = 1; stage <= 6; stage++) {
+    const bytes = readFileSync(join(__dirname, `../project/src/audio/soundtrack/stage${stage}.mp3`));
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    const name = `stage${stage}-${hash}.mp3`;
+    assert.ok(names.includes(name));
+    assert.deepEqual(readFileSync(join(dir, "stage-music", name)), bytes);
+  }
+  const script = "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert all('src/audio/soundtrack/stage%d.mp3'%i not in z.namelist() for i in range(1,7)); assert 'src/audio/soundtrack/mainmenu.ogg' in z.namelist()";
+  const check = spawnSync("python3", ["-c", script, join(dir, "game.data")], { encoding: "utf8" });
+  assert.equal(check.status, 0, check.stderr);
+  const total = (path) => statSync(path).isDirectory()
+    ? readdirSync(path).reduce((sum, item) => sum + total(join(path, item)), 0)
+    : statSync(path).size;
+  assert.ok(total(dir) > statSync(join(dir, "game.data")).size);
+});
+
+if (soloSmoke) test("stage bridge deduplicates, discards stale completions and retries failures", async () => {
+  const requests = [];
+  const writes = [];
+  const logs = [];
+  const module = { print: () => {}, FS_createDataFile: (...args) => writes.push(args) };
+  const fetch = (url) => new Promise((resolve) => requests.push({ url, resolve }));
+  const text = readFileSync(join(__dirname, "web_stage_music.js"), "utf8")
+    .replace("__STAGE_ASSETS__", JSON.stringify(["s1", "s2", "s3", "s4", "s5", "s6"]));
+  runInNewContext(text, { Module: module, fetch, console: { log: (msg) => logs.push(msg) }, Uint8Array });
+  const select = (n) => module.print(`SLOTBOUND_STAGE_MUSIC_SELECT ${n} /save`);
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  select(1); select(1);
+  assert.equal(requests.length, 1);
+  select(2);
+  requests[0].resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
+  requests[1].resolve({ ok: false, status: 503 });
+  await tick();
+  assert.equal(writes.length, 0);
+  assert.ok(logs.some((msg) => msg.startsWith("SLOTBOUND_STAGE_MUSIC_FAILED 2")));
+  select(2);
+  assert.equal(requests.length, 3);
+  requests[2].resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(2) });
+  await tick();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][1], "slotbound-stage2.mp3");
+  select(3);
+  module.print("SLOTBOUND_STAGE_MUSIC_CANCEL");
+  select(3);
+  assert.equal(requests.length, 4);
+  requests[3].resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(3) });
+  await tick();
+  assert.equal(writes.length, 1);
+  assert.equal(requests.length, 5);
+  requests[4].resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(3) });
+  await tick();
+  assert.equal(writes[1][1], "slotbound-stage3.mp3");
+});
+
+if (soloSmoke) test("normal solo root reaches menu without requesting stage music", { timeout: 90000 }, async (t) => {
+  const requested = [];
+  const server = createServer((request, response) => {
+    requested.push(request.url);
+    serve(request, response, "web-solo");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const ready = page.waitForEvent("console", {
+    predicate: (message) => message.text().startsWith("SLOTBOUND_WEB_MENU_READY "),
+    timeout: 60000,
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
+  await ready;
+  assert.deepEqual(requested.filter((path) => path.startsWith("/stage-music/")), []);
+});
+
 test(scenario, { timeout: soloSmoke ? 900000 : 65000 }, async (t) => {
-  const server = createServer(serve);
+  let failStage = soloSmoke;
+  const stageRequests = [];
+  const server = createServer((request, response) => {
+    if (request.url.startsWith("/stage-music/")) {
+      stageRequests.push(request.url);
+      if (failStage) {
+        failStage = false;
+        response.writeHead(503).end();
+        return;
+      }
+    }
+    serve(request, response);
+  });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -231,7 +342,7 @@ test(scenario, { timeout: soloSmoke ? 900000 : 65000 }, async (t) => {
   const observations = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("response", (response) => {
-    if (!response.ok()) errors.push(`${response.status()} ${response.url()}`);
+    if (!response.ok() && !(soloSmoke && response.status() === 503 && response.url().includes("/stage-music/"))) errors.push(`${response.status()} ${response.url()}`);
   });
   page.on("console", (message) => {
     if (process.env.SLOTBOUND_WEB_DEBUG) t.diagnostic(message.text());
@@ -239,7 +350,8 @@ test(scenario, { timeout: soloSmoke ? 900000 : 65000 }, async (t) => {
       observations.push(message.text());
       if (observations.length > 12) observations.shift();
     }
-    if (message.type() === "error" || message.text().startsWith("SLOTBOUND_WEB_ERROR")) {
+    if ((message.type() === "error" && !(soloSmoke && message.text().includes("503")))
+        || message.text().startsWith("SLOTBOUND_WEB_ERROR")) {
       errors.push(message.text());
     }
   });
@@ -258,12 +370,29 @@ test(scenario, { timeout: soloSmoke ? 900000 : 65000 }, async (t) => {
   };
   const canvas = page.frameLocator("iframe").locator("#canvas");
   if (soloSmoke) {
-    const prompt = await guidedEntry(page, canvas, signal, `http://127.0.0.1:${server.address().port}`);
+    const failed = signal("SLOTBOUND_STAGE_MUSIC_FAILED 1 ", 90000);
+    const prompt = await guidedEntry(page, canvas, signal, `http://127.0.0.1:${server.address().port}`,
+      () => assert.deepEqual(stageRequests, []));
+    await failed;
+    assert.equal(stageRequests.length, 1);
     const ready = await guidedEarly(page, canvas, signal, prompt);
     await guidedBattle(page, canvas, signal, ready);
     t.diagnostic("Guided Stage 1 victory, reward spins and Nudge reached Absorb drag with the same roster");
     const pause = await traitAndWaveFixture(page, canvas, signal);
+    const campaign = signal("SLOTBOUND_WEB_RETRY_CAMPAIGN ", 600000);
+    const stage = signal("SLOTBOUND_WEB_RETRY_STAGE ", 600000);
+    const difficulty = signal("SLOTBOUND_WEB_RETRY_DIFFICULTY ", 600000);
     await pauseAndReturn(page, canvas, signal, pause);
+    await click(canvas, await campaign);
+    await click(canvas, await stage);
+    const installed = signal("SLOTBOUND_STAGE_MUSIC_INSTALLED 1", 90000);
+    const source = signal("SLOTBOUND_STAGE_MUSIC_SOURCE 1", 90000);
+    await retrySelection(page, canvas, await difficulty);
+    await installed;
+    await source;
+    assert.equal(stageRequests.length, 2);
+    assert.equal(stageRequests[0], stageRequests[1]);
+    assert.match(stageRequests[0], /^\/stage-music\/stage1-[a-f0-9]{64}\.mp3$/);
     t.diagnostic("Guided absorb and trait fixture, battle pause and return-to-menu checks completed");
     assert.deepEqual(errors, []);
     return;

@@ -19,6 +19,7 @@ RUNTIME_SHA512 = (
     "LCR2o2uMkVU8ZwXnRwT86S7A75yhA=="
 )
 DIST = ROOT / "dist" / "web-menu"
+STAGES = [f"src/audio/soundtrack/stage{i}.mp3" for i in range(1, 7)]
 
 
 def read_runtime(tarball):
@@ -41,6 +42,8 @@ def build_game(solo, smoke):
             if path.is_symlink():
                 raise ValueError(f"Unexpected symlink in game source: {relative}")
             if any(part.startswith(".") or part == "native" for part in relative.parts):
+                continue
+            if solo and relative.as_posix() in STAGES:
                 continue
             if path.is_file() and path.name not in {"web-menu.flag", "web-solo.flag"} and path.suffix not in {".dll", ".exe", ".log"}:
                 if path.suffix == ".lua":
@@ -89,6 +92,9 @@ def build_preview(package, game, solo, smoke):
             "window.onload = function () { window.focus(); };": "",
             "</head>": '<link rel="icon" href="icon.png">\n  </head>',
         })
+        if solo:
+            html = html.replace('<script type="text/javascript" src="game.js"></script>',
+                '<script src="web_stage_music.js"></script>\n    <script type="text/javascript" src="game.js"></script>')
         loader = render(runtime_file(runtime, "src/game.js").decode(), {
             "{{{create_file_paths}}}": "",
             "{{{metadata}}}": json.dumps(metadata),
@@ -102,7 +108,25 @@ def build_preview(package, game, solo, smoke):
         (output / "index.html").write_text(html, encoding="utf-8")
         (output / "game.js").write_text(loader, encoding="utf-8")
         (output / "game.data").write_bytes(game)
-    print(f"Built {output} ({len(game):,} bytes of game data)")
+        if solo:
+            emit_stage_music(output)
+    total = sum(path.stat().st_size for path in output.rglob("*") if path.is_file())
+    print(f"Built {output}: startup game data {len(game):,} bytes; published total {total:,} bytes")
+
+
+def emit_stage_music(output):
+    assets = output / "stage-music"
+    assets.mkdir(exist_ok=True)
+    for old in assets.glob("stage*-*.mp3"):
+        old.unlink()
+    names = []
+    for index, path in enumerate(STAGES, 1):
+        audio = (ROOT / "project" / path).read_bytes()
+        name = f"stage-music/stage{index}-{hashlib.sha256(audio).hexdigest()}.mp3"
+        (output / name).write_bytes(audio)
+        names.append(name)
+    script = (ROOT / "tools/web_stage_music.js").read_text(encoding="utf-8")
+    (output / "web_stage_music.js").write_text(script.replace("__STAGE_ASSETS__", json.dumps(names)), encoding="utf-8")
 
 
 if __name__ == "__main__":

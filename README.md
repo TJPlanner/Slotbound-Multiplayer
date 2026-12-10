@@ -63,6 +63,15 @@ The in-canvas Pause button opens the normal pause overlay. Continue or Escape
 resumes. Returning to the menu is locked during battle; between battles the
 confirmation warns that progress will not be saved.
 
+The solo build keeps the six stage MP3s as unchanged, SHA-256-named files in
+`stage-music/`, rather than in the startup game archive. A committed stage
+selection requests only its music; the run starts while it is pending. A
+failed request leaves the run silent and a later selection retries. Pending,
+failure and LÖVE source acceptance are reported in the browser console.
+Serve the complete output directory from the same origin; the build prints
+startup game-data bytes and aggregate published bytes separately. The split
+does not reduce total published audio bytes. Menu-only and desktop are unchanged.
+
 To compare the Lua backend with the C reference, run
 `python3 tools/verify_web_luck.py` on Linux with `cc` and `lua5.1` installed
 (override either command with `CC` or `LUA`). To exercise the first Nudge wave
