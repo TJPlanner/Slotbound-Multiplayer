@@ -6,6 +6,7 @@ const { runInNewContext } = require("node:vm");
 const { createServer } = require("node:http");
 const { join } = require("node:path");
 const { test } = require("node:test");
+const { gzipSync, gunzipSync } = require("node:zlib");
 const { chromium } = require("playwright");
 
 const soloSmoke = process.env.SLOTBOUND_WEB_SOLO_SMOKE === "1";
@@ -290,6 +291,64 @@ if (soloSmoke) test("native checkpoint round trip", { timeout: 240000 }, async (
   t.diagnostic(precision || "precision comparison not observed");
   assert.ok(precision, "native precision comparison missing");
   assert.ok(envelopeBytes <= 65536, `representative envelope exceeds cap: ${envelopeBytes}`);
+  assert.deepEqual(errors, []);
+});
+
+function fixtureEnvelope(data) {
+  const summary = { level: 1, score: 0, playTimeSec: 0, milestones: [], leaderboards: [] };
+  const checksum = createHash("sha256").update(canonicalJson({ summary, data })).digest("hex");
+  return { schemaVersion: 1, slotId: "auto", saveTime: 1700000000000, checksum, summary, data, baseRevision: 0 };
+}
+
+function measureFixture(t, name, encoded) {
+  assert.match(encoded, /^(?:[a-f0-9]{2})+$/);
+  const bytes = Buffer.from(encoded, "hex");
+  const source = bytes.toString("utf8");
+  assert.deepEqual(Buffer.from(source, "utf8"), bytes);
+  const size = Buffer.byteLength(canonicalJson(fixtureEnvelope({ lua: source })));
+  let compression = "";
+  if (size > 65536) {
+    const gzip = gzipSync(bytes);
+    assert.deepEqual(gunzipSync(gzip), bytes);
+    const packed = Buffer.byteLength(canonicalJson(fixtureEnvelope({ gzipBase64: gzip.toString("base64") })));
+    compression = ` gzipBase64Envelope=${packed} gzipMargin=${65536 - packed}`;
+  }
+  t.diagnostic(`${name}: native=${bytes.length} envelope=${size} margin=${65536 - size}${compression} bytes`);
+}
+
+if (soloSmoke) test("late checkpoint envelope sizes", { timeout: 240000 }, async (t) => {
+  const server = createServer((request, response) => serve(request, response));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+  const errors = [], fixtures = new Map();
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    const text = message.text();
+    if (text.startsWith("SLOTBOUND_WEB_SIZE_DATA ")) {
+      const [, name, data] = text.split(" ");
+      assert.ok(!fixtures.has(name), `duplicate fixture ${name}`);
+      fixtures.set(name, data);
+    }
+    if (message.type() === "error" || text.startsWith("SLOTBOUND_WEB_ERROR")) errors.push(text);
+  });
+  const signal = (prefix) => page.waitForEvent("console", {
+    predicate: (message) => message.text().startsWith(prefix) || message.text().startsWith("SLOTBOUND_WEB_ERROR"),
+    timeout: 210000,
+  }).then((message) => {
+    assert.ok(message.text().startsWith(prefix), message.text());
+  });
+  const ready = signal("SLOTBOUND_WEB_GUIDED_PLAY ");
+  await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await ready;
+  const done = signal("SLOTBOUND_WEB_SIZE_DONE");
+  await page.frameLocator("iframe").locator("#canvas").click({ position: { x: 10, y: 10 } });
+  await page.keyboard.press("F9");
+  await done;
+  assert.deepEqual([...fixtures.keys()].sort(), ["campaign", "endless", "stage6"]);
+  for (const [name, data] of fixtures) measureFixture(t, name, data);
   assert.deepEqual(errors, []);
 });
 

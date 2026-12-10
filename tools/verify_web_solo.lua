@@ -8,6 +8,7 @@ local checkpointSave
 local checkpointSource, decodedSave
 local beforeCoins, beforeSpins, beforeRoster
 local startCheckpointRequested = false
+local sizeMatrixMode = false
 local tutorial = require("src.ui.tutorial")
 local imprint = require("src.ui.imprint")
 local archer
@@ -18,8 +19,9 @@ local mode = require("src.ui.flow").mode_select
 local guided = "play"
 local originalKeypressed = love.keypressed
 function love.keypressed(key, ...)
-	if key == "f8" and step == "menu" and guided == "mode" then
+	if (key == "f8" or key == "f9") and step == "menu" and guided == "mode" then
 		checkpointMode, startCheckpointRequested = true, true
+		sizeMatrixMode = key == "f9"
 		return
 	end
 	return originalKeypressed(key, ...)
@@ -445,6 +447,114 @@ local function captureCheckpoint()
 		precision.count, precision.first or "none"))
 end
 
+-- Synthetic continuations use the real captured state and native save shapes;
+-- they are not claims about a played late-game run.
+local function developedSlot(stage, wave)
+	local state = RunSave.copySerializable(checkpointSave.runSaves[1].state)
+	local field = state.battlefield
+	local unit = assert(field.rosterUnits[1])
+	field.rosterSymbols, field.rosterUnits, field.rosterSpawnMeta = {}, {}, {}
+	for i = 1, 8 do
+		field.rosterSymbols[i] = unit.sym
+		field.rosterUnits[i] = RunSave.copySerializable(unit)
+		field.rosterSpawnMeta[i] = { rankOverride = unit.rank or 1, grade = unit.grade }
+	end
+	state.economy.coins, state.economy.jungsu = 240, 30
+	state.economy.spinCount, state.economy.sessionPlayTimeSec = 80, 3600
+	local inventory = state.inventory
+	inventory.purchased, inventory.purchasedKeys = {}, {}
+	local Item = require("src.game.item")
+	for i, id in ipairs({ "01", "02", "03" }) do
+		local item = RunSave.copySerializable(assert(Item.getById(id)))
+		item.level = 2
+		inventory.purchased[i], inventory.purchasedKeys[i] = item, "p" .. i
+	end
+	inventory.panelNextId = 3
+	inventory.itemShop = { offers = { "01", "02", "03" }, cycleId = 4, rerollCost = 2 }
+	local snap = assert(RunSave.make(stage, 3, wave, state))
+	snap.savedAt = 1700000000
+	return snap
+end
+
+local function endlessFixture(slot)
+	local Endless = require("src.game.endless")
+	local bf = { stage = 6, difficulty = 3 }
+	local run = Endless.beginRun(bf, 123456)
+	run.tribes = { "deep|blood", "frost|ash", "venom|royal" }
+	local report = run.report
+	report.runId, report.started, report.played, report.next = string.rep("a", 32), 1700000000, 3600, 61
+	for wave = 1, 60 do
+		report.waves[wave] = { wave = wave, won = true, battle = 20, units = 8, items = 3 }
+		report.inputs[wave] = wave .. "|0|spin"
+	end
+	slot.state.endless = Endless.exportRun(bf)
+	local best = { stage = 6, wave = 60, pct = 75, machine = "nudge", time = 1700000000,
+		units = { { sym = slot.state.battlefield.rosterSymbols[1], rank = 1, grade = "normal" } }, cores = {} }
+	return { version = 1, runSaves = { [6] = slot }, best = { [6] = best },
+		recent = { best }, seen = { tribes = { deep = true, blood = true }, elites = {}, gatekeepers = { [6] = 60 } } }
+end
+
+local function emitSizeFixture(name, slots, withEndless)
+	local save = RunSave.copySerializable(checkpointSave)
+	-- The game's base limit is five; these upgrades permit eight units.
+	save.upgrades.slotodds, save.upgrades.maxunit = true, true
+	save.upgrades.maxunit2, save.upgrades.maxunit3 = true, true
+	save.unlockedStages, save.unlockedDifficulties, save.clearedDifficulties = {}, {}, {}
+	for stage = 1, 6 do
+		save.unlockedStages[stage] = true
+		save.unlockedDifficulties[stage] = { true, true, true }
+		save.clearedDifficulties[stage] = { true, true, false }
+	end
+	save.runSaves = {}
+	for _, stage in ipairs(slots) do save.runSaves[stage] = developedSlot(stage, 25) end
+	if withEndless then save.endless = endlessFixture(developedSlot(6, 61)) end
+	local source = "return " .. require("src.save").serialize(save)
+	local parsed = assert(require("src.data.safe_lua_table").decode(source))
+	assert(parsed.upgrades.maxunit and parsed.upgrades.maxunit2 and parsed.upgrades.maxunit3,
+		"fixture roster capacity upgrades lost")
+	assert(parsed.unlockedStages[6] and parsed.unlockedDifficulties[6][3]
+		and parsed.clearedDifficulties[6][1] and parsed.clearedDifficulties[5][2],
+		"fixture stage or Endless unlock progression lost")
+	local precision = { count = 0 }
+	assert(not firstDifference(save, parsed, "save", precision), "fixture native parse mismatch")
+	local normalized = RunSave.normalizeSlots(parsed.runSaves)
+	local count = 0
+	for stage, snap in pairs(normalized) do
+		count = count + 1
+		assert(snap.stage == stage and snap.wave == 25 and snap.difficulty == 3
+			and #snap.state.battlefield.rosterUnits == 8 and #snap.state.battlefield.rosterSymbols == 8
+			and #snap.state.inventory.purchased == 3 and #snap.state.inventory.itemShop.offers == 3
+			and snap.state.economy.spinCount == 80, "fixture slot lost data")
+	end
+	assert(count == #slots, "fixture campaign slot count changed")
+	for _, stage in ipairs(slots) do assert(normalized[stage], "fixture campaign slot missing") end
+	if withEndless then
+		local Endless = require("src.game.endless")
+		Endless.load(parsed.endless)
+		local loaded = Endless.serialize()
+		local snap = assert(loaded.runSaves[6])
+		local endlessCount = 0
+		for _ in pairs(loaded.runSaves) do endlessCount = endlessCount + 1 end
+		assert(snap.stage == 6 and snap.wave == 61 and #snap.state.battlefield.rosterUnits == 8
+			and #snap.state.inventory.purchased == 3 and endlessCount == 1, "Endless slot lost data")
+		local bf = {}
+		Endless.importRun(bf, snap.state.endless)
+		assert(#bf.endless.tribes == 3 and #bf.endless.report.waves == 60
+			and bf.endless.report.waves[60].wave == 60 and #bf.endless.report.inputs == 61
+			and loaded.best[6].wave == 60 and #loaded.recent == 1 and loaded.recent[1].wave == 60
+			and loaded.seen.tribes.deep and loaded.seen.gatekeepers[6] == 60, "Endless data lost")
+	end
+	local hex = source:gsub("[%z\1-\255]", function(c) return ("%02x"):format(c:byte()) end)
+	print("SLOTBOUND_WEB_SIZE_DATA " .. name .. " " .. hex)
+end
+
+local function emitSizeMatrix()
+	emitSizeFixture("stage6", { 6 }, false)
+	emitSizeFixture("campaign", { 1, 2, 3, 4, 5, 6 }, false)
+	emitSizeFixture("endless", { 1, 2, 3, 4, 5, 6 }, true)
+	print("SLOTBOUND_WEB_SIZE_DONE")
+end
+
 local function restoreCheckpoint()
 	local snap = assert(decodedSave.runSaves[1])
 	local expected = checkpointSave.runSaves[1]
@@ -467,6 +577,7 @@ local function restoreCheckpoint()
 	print("SLOTBOUND_WEB_CHECKPOINT_DATA " .. hex)
 	print(("SLOTBOUND_WEB_CHECKPOINT_OK stage=%d wave=%d roster=%d coins=%s spins=%s"):format(
 		snap.stage, snap.wave, #snap.state.battlefield.rosterSymbols, coins, spinsLeft))
+	if sizeMatrixMode then emitSizeMatrix() end
 end
 
 local function signalPause()

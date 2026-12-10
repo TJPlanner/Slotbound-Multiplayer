@@ -115,9 +115,38 @@ One early-game sample with one roster unit used 8,475 native bytes and 9,748
 bytes in a representative JSON SDK envelope (55,788 bytes below 64 KiB);
 timing and serialized values can change these numbers. This is not a bound for
 later saves: more roster and inventory data, multiple campaign run slots, and
-Endless tribes, reports and run slots can increase size. Late-game and Endless
-sizes remain unverified. This local tracer is not Player Shell/PAS persistence
-evidence; the ordinary browser preview still does not save progress.
+Endless tribes, reports and run slots can increase size.
+
+The focused size matrix also runs with:
+
+```sh
+SLOTBOUND_WEB_SOLO_SMOKE=1 node --test --test-name-pattern='native checkpoint round trip|late checkpoint envelope sizes' tools/verify_web_menu.cjs
+```
+
+Its deterministic fixture dimensions are synthetic, not late-game play or a
+worst-case bound. Starting with the real captured full save and roster unit,
+each constructed `RunSave.make` slot has eight copies of that unit, three
+level-2 items (IDs 01–03 from `src/game/item.lua`), a three-item shop, 80 spins
+and 3,600 seconds. The full save includes the three `maxunit` upgrades
+permitting eight units (`src/ui/upgrade.lua`) and clears of difficulties 1
+and 2 on all stages, unlocking Stage 6, difficulty 3 and Endless
+(`src/ui/mainmenu.lua`, `src/game/endless.lua`). Stage 6 is wave 25; the campaign case has all six stage
+slots at wave 25. The combined case adds a separate Stage 6 Endless wave 61
+slot, three valid depth tribe pairs, 60 synthetic report waves and inputs,
+one best and one recent result, and seen tribe/gatekeeper data. Shapes follow
+`collectRunState`, `run_save.lua`, `endless.lua` and `run_report.lua`; report
+records are illustrative, not replay evidence. The test checks slot identity
+and populated dimensions after the native parser and game normalization.
+Captured baseline timing may change exact byte counts.
+
+One run measured native / representative complete SDK envelope / signed
+64 KiB margin: Stage 6 18,788 / 21,229 / +44,307 bytes; six campaigns
+102,738 / 115,019 / -49,483; combined 125,682 / 140,785 / -75,249.
+The over-cap cases block choosing raw storage. For comparison only, lossless
+gzip + Base64 envelopes were 6,646 and 8,138 bytes respectively; the test
+verifies decompression byte parity, not a production codec decision.
+These local measurements are not Player Shell/PAS persistence evidence; the
+ordinary browser preview still does not save progress.
 
 ## 仓库目录结构
 
