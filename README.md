@@ -98,6 +98,27 @@ handlers to start the first wave. Chromium tests pausing, resuming, the battle
 return lock, and cancel/confirm return between battles. Its test hook is not
 in either normal artifact.
 
+For the focused native checkpoint tracer:
+
+```sh
+SLOTBOUND_WEB_SOLO_SMOKE=1 node --test --test-name-pattern='native checkpoint round trip' tools/verify_web_menu.cjs
+```
+
+In the test-only bundle, a seeded Stage 1 run captures the original full save
+while wave 1 is in battle, verifies it selected the pre-battle checkpoint,
+parses the native Lua text safely and restores that checkpoint after victory.
+The comparison requires exact keys and discrete values; fractional numbers may
+only differ by the original serializer's `tostring` precision. It reports the
+first such field path and the count without printing values.
+
+One early-game sample with one roster unit used 8,475 native bytes and 9,748
+bytes in a representative JSON SDK envelope (55,788 bytes below 64 KiB);
+timing and serialized values can change these numbers. This is not a bound for
+later saves: more roster and inventory data, multiple campaign run slots, and
+Endless tribes, reports and run slots can increase size. Late-game and Endless
+sizes remain unverified. This local tracer is not Player Shell/PAS persistence
+evidence; the ordinary browser preview still does not save progress.
+
 ## 仓库目录结构
 
 ```text

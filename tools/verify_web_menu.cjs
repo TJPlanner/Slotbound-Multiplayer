@@ -238,6 +238,61 @@ const scenario = soloSmoke
   ? "Slotbound enters the tutorial, inspects traits, pauses a wave and returns to an interactive menu"
   : "Slotbound opens and closes its actual settings menu in a cross-origin iframe";
 
+function canonicalJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+}
+
+if (soloSmoke) test("native checkpoint round trip", { timeout: 240000 }, async (t) => {
+  const server = createServer((request, response) => serve(request, response));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+  const errors = [];
+  let precision;
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.text().startsWith("SLOTBOUND_WEB_CHECKPOINT_PRECISION ")) precision = message.text();
+    if (process.env.SLOTBOUND_WEB_DEBUG && message.text().startsWith("SLOTBOUND_")
+        && !message.text().startsWith("SLOTBOUND_WEB_CHECKPOINT_DATA ")) t.diagnostic(message.text());
+    if (message.type() === "error" || message.text().startsWith("SLOTBOUND_WEB_ERROR")) errors.push(message.text());
+  });
+  const signal = (prefix) => page.waitForEvent("console", {
+    predicate: (message) => message.text().startsWith(prefix) || message.text().startsWith("SLOTBOUND_WEB_ERROR"),
+    timeout: 210000,
+  }).then((message) => {
+    assert.ok(message.text().startsWith(prefix), message.text());
+    return message.text();
+  });
+  const ready = signal("SLOTBOUND_WEB_GUIDED_PLAY ");
+  await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await ready;
+  const data = signal("SLOTBOUND_WEB_CHECKPOINT_DATA ");
+  const restored = signal("SLOTBOUND_WEB_CHECKPOINT_OK ");
+  restored.catch(() => {});
+  await page.frameLocator("iframe").locator("#canvas").click({ position: { x: 10, y: 10 } });
+  await page.keyboard.press("F8");
+  const encoded = (await data).split(" ")[1];
+  assert.match(encoded, /^(?:[a-f0-9]{2})+$/);
+  const bytes = Buffer.from(encoded, "hex");
+  const source = bytes.toString("utf8");
+  assert.deepEqual(Buffer.from(source, "utf8"), bytes, "save text must be valid UTF-8 for JSON");
+  const payload = { lua: source };
+  const summary = { level: 1, score: 0, playTimeSec: 0, milestones: [], leaderboards: [] };
+  const checksum = createHash("sha256").update(canonicalJson({ summary, data: payload })).digest("hex");
+  const envelope = { schemaVersion: 1, slotId: "auto", saveTime: Date.now(), checksum, summary, data: payload, baseRevision: 0 };
+  const dataBytes = Buffer.byteLength(canonicalJson(payload));
+  const envelopeBytes = Buffer.byteLength(canonicalJson(envelope));
+  t.diagnostic(`${await restored}; native=${bytes.length} data=${dataBytes} envelope=${envelopeBytes} margin=${65536 - envelopeBytes} bytes`);
+  t.diagnostic(precision || "precision comparison not observed");
+  assert.ok(precision, "native precision comparison missing");
+  assert.ok(envelopeBytes <= 65536, `representative envelope exceeds cap: ${envelopeBytes}`);
+  assert.deepEqual(errors, []);
+});
+
 if (soloSmoke) test("split stage assets preserve bytes and startup archive layout", () => {
   const dir = join(__dirname, "../dist", output);
   const names = readdirSync(join(dir, "stage-music"));

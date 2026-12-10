@@ -3,6 +3,11 @@ local step = "menu"
 local frames = 0
 local spins = 0
 local waveOutcome
+local checkpointMode = false
+local checkpointSave
+local checkpointSource, decodedSave
+local beforeCoins, beforeSpins, beforeRoster
+local startCheckpointRequested = false
 local tutorial = require("src.ui.tutorial")
 local imprint = require("src.ui.imprint")
 local archer
@@ -11,6 +16,14 @@ local archerPinned
 local menu = require("src.ui.mainmenu")
 local mode = require("src.ui.flow").mode_select
 local guided = "play"
+local originalKeypressed = love.keypressed
+function love.keypressed(key, ...)
+	if key == "f8" and step == "menu" and guided == "mode" then
+		checkpointMode, startCheckpointRequested = true, true
+		return
+	end
+	return originalKeypressed(key, ...)
+end
 local guidedFrames = 0
 local promptDrawn = false
 local modalSignaled = false
@@ -356,6 +369,8 @@ local function startRun()
 end
 
 local function startBattle()
+	beforeCoins, beforeSpins = coins, spinsLeft
+	beforeRoster = RunSave.copySerializable(battlefield.rosterSymbols)
 	local originalEnd = battlefield.onWaveEnd
 	battlefield.onWaveEnd = function(result)
 		originalEnd(result)
@@ -363,6 +378,95 @@ local function startBattle()
 	end
 	love.keypressed("return")
 	step, frames = "battle", 0
+end
+
+local function sameValue(a, b)
+	if type(a) ~= type(b) then return false end
+	if type(a) ~= "table" then return a == b end
+	for key, value in pairs(a) do
+		if not sameValue(value, b[key]) then return false end
+	end
+	for key in pairs(b) do
+		if a[key] == nil then return false end
+	end
+	return true
+end
+
+local function firstDifference(a, b, path, precision)
+	if type(a) ~= type(b) then
+		return path .. ": type " .. type(a) .. " -> " .. type(b)
+	end
+	if type(a) ~= "table" then
+		if a ~= b then
+			if type(a) == "number" and a ~= math.floor(a) and tonumber(tostring(a)) == b then
+				precision.count = precision.count + 1
+				precision.first = precision.first or path
+				return nil
+			end
+			return path .. (type(a) == "number" and " numeric difference" or " discrete difference")
+		end
+		return nil
+	end
+	for key, value in pairs(a) do
+		local difference = firstDifference(value, b[key], path .. "[" .. tostring(key) .. "]", precision)
+		if difference then return difference end
+	end
+	for key in pairs(b) do
+		if a[key] == nil then return path .. "[" .. tostring(key) .. "]: unexpected key" end
+	end
+end
+
+local function captureCheckpoint()
+	assert(__slotRunCheckpoint, "battle checkpoint missing")
+	local save = require("src.save")
+	local originalSave = save.save
+	save.save = function(data) checkpointSave = data return true end
+	local saveRun
+	for i = 1, 200 do
+		local name, value = debug.getupvalue(beginRunFromMenuSelection, i)
+		if not name then break end
+		if name == "s11" then saveRun = value break end
+	end
+	assert(saveRun and saveRun(), "native save capture failed")
+	save.save = originalSave
+	assert(checkpointSave.runSaves[1] == __slotRunCheckpoint, "in-transit capture missed pre-battle checkpoint")
+	local snap = checkpointSave.runSaves[1]
+	assert(snap.stage == 1 and snap.wave == 1 and snap.difficulty == 1, "wrong checkpoint stage or wave")
+	assert(#snap.state.battlefield.rosterSymbols > 0, "checkpoint roster empty")
+	assert(sameValue(snap.state.battlefield.rosterSymbols, beforeRoster), "checkpoint roster differs from pre-battle state")
+	assert(snap.state.economy.coins == beforeCoins and snap.state.economy.spinsLeft == beforeSpins,
+		"checkpoint economy differs from pre-battle state")
+	checkpointSource = "return " .. save.serialize(checkpointSave)
+	decodedSave = assert(require("src.data.safe_lua_table").decode(checkpointSource))
+	local precision = { count = 0 }
+	local difference = firstDifference(checkpointSave, decodedSave, "save", precision)
+	assert(not difference, "native save encoding mismatch: " .. tostring(difference))
+	print(("SLOTBOUND_WEB_CHECKPOINT_PRECISION count=%d first=%s type=numeric-tostring"):format(
+		precision.count, precision.first or "none"))
+end
+
+local function restoreCheckpoint()
+	local snap = assert(decodedSave.runSaves[1])
+	local expected = checkpointSave.runSaves[1]
+	assert(snap.stage == expected.stage and snap.wave == expected.wave, "decoded checkpoint identity changed")
+	assert(snap.state.economy.coins == expected.state.economy.coins
+		and snap.state.economy.spinsLeft == expected.state.economy.spinsLeft, "decoded economy changed")
+	assert(#snap.state.battlefield.rosterSymbols == #expected.state.battlefield.rosterSymbols, "decoded roster changed")
+	coins, spinsLeft = snap.state.economy.coins + 987, snap.state.economy.spinsLeft + 987
+	battlefield.stage, battlefield.waveId = 99, 99
+	battlefield.rosterSymbols, battlefield.rosterUnits = {}, {}
+	assert(applyRunSnapshot(snap), "native restore rejected checkpoint")
+	assert(battlefield.stage == snap.stage and battlefield.waveId == snap.wave and battlefield.mode == "spin",
+		"restored stage or wave differs")
+	assert(coins == snap.state.economy.coins and spinsLeft == snap.state.economy.spinsLeft, "restored economy differs")
+	for i, symbol in ipairs(snap.state.battlefield.rosterSymbols) do
+		assert(battlefield.rosterSymbols[i] == symbol and battlefield.rosterUnits[i].sym == snap.state.battlefield.rosterUnits[i].sym,
+			"restored roster differs")
+	end
+	local hex = checkpointSource:gsub("[%z\1-\255]", function(c) return ("%02x"):format(c:byte()) end)
+	print("SLOTBOUND_WEB_CHECKPOINT_DATA " .. hex)
+	print(("SLOTBOUND_WEB_CHECKPOINT_OK stage=%d wave=%d roster=%d coins=%s spins=%s"):format(
+		snap.stage, snap.wave, #snap.state.battlefield.rosterSymbols, coins, spinsLeft))
 end
 
 local function signalPause()
@@ -515,8 +619,15 @@ function love.update(dt)
 	originalUpdate((step == "menu" or step == "prompt") and dt or step == "intro" and 1 / 10
 		or (step == "battle" and pauseStage ~= "settle" and not ui.pauseOverlayState.active and 1 / 200 or 1 / 20))
 	frames = frames + 1
+	if checkpointMode and step == "battle" and battlefield.mode == "battle" and not checkpointSave then
+		captureCheckpoint()
+	end
 	if step == "menu" then
 		observeGuided()
+		if startCheckpointRequested then
+			startCheckpointRequested = false
+			startRun()
+		end
 		if promptDrawn then
 			step, frames = "prompt", 0
 		end
@@ -564,7 +675,7 @@ function love.update(dt)
 	elseif step == "resolve" and frames >= 45 and __slotCanStartBattleNow() then
 		if #battlefield.rosterSymbols > 0 then
 			startBattle()
-			pauseStage = "battle"
+			pauseStage = checkpointMode and "settle" or "battle"
 		else
 			assert(spins < 4, "four spins did not produce a roster")
 			step, frames = "spin", 0
@@ -574,7 +685,12 @@ function love.update(dt)
 		assert(waveOutcome.duration > 0 and battlefield.mode ~= "battle", "wave did not settle")
 		print("SLOTBOUND_WEB_SOLO_SETTLED " .. (waveOutcome.victory and "victory" or "defeat"))
 		assert(waveOutcome.victory, "seeded wave did not allow between-battles return")
-		step, pauseStage, frames = "between", "between", 0
+		if checkpointMode then
+			restoreCheckpoint()
+			step, frames = "done", 0
+		else
+			step, pauseStage, frames = "between", "between", 0
+		end
 	elseif step ~= "done" and frames > 1800 then
 		error("solo smoke stalled during " .. step)
 	end
