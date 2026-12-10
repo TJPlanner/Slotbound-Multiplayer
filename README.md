@@ -76,15 +76,16 @@ SLOTBOUND_WEB_SOLO_SMOKE=1 node --test tools/verify_web_menu.cjs
 In the browser tutorial, left-click the Archer to pin its traits panel, then
 hover the glowing trait icon until the tutorial advances.
 
-The smoke uses Chromium pointer input through Play, Campaign, Stage 1 and
-difficulty selection to reach the drawn tutorial Start/Skip prompt in a fresh
-Nudge run. It does not automate the full tutorial. Afterwards a separate
-guided absorb fixture seeds an Archer and Spearman at the drag step, then uses
-real pointer input to drag and confirm the absorb, pin the Archer panel and
-hover the trait. It then seeds another Stage 1 run and uses Lua input handlers
-to start the first wave. Chromium tests pausing, resuming, the battle return
-lock, and cancel/confirm return between battles. Its test hook is not in either
-normal artifact.
+The smoke uses Chromium input through Play, Campaign, Stage 1 and difficulty
+selection, starts the tutorial, spins for the Archer and Warrior, hovers a
+unit and moves both into formation to reach the drawn first Ready prompt.
+The guided battle and intervening steps to Absorb are not verified. Afterwards
+a separate guided absorb fixture seeds an Archer and Spearman at the drag step,
+then uses real pointer input to drag and confirm the absorb, pin the Archer
+panel and hover the trait. It then seeds another Stage 1 run and uses Lua input
+handlers to start the first wave. Chromium tests pausing, resuming, the battle
+return lock, and cancel/confirm return between battles. Its test hook is not
+in either normal artifact.
 
 ## 仓库目录结构
 

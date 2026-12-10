@@ -55,7 +55,45 @@ async function guidedEntry(page, canvas, signal, url) {
   const stage = await clickAndWait(campaign, "SLOTBOUND_WEB_GUIDED_STAGE ");
   const difficulty = await clickAndWait(stage, "SLOTBOUND_WEB_GUIDED_DIFFICULTY ");
   const prompt = await clickAndWait(difficulty, "SLOTBOUND_WEB_GUIDED_PROMPT ", 90000);
-  assert.equal(prompt, "SLOTBOUND_WEB_GUIDED_PROMPT 1 1 nudge start skip");
+  return prompt;
+}
+
+async function dragGuided(page, canvas, message) {
+  const [, fx, fy, tx, ty] = message.split(" ").map(Number);
+  const from = await canvasPosition(canvas, `position ${fx} ${fy}`);
+  const to = await canvasPosition(canvas, `position ${tx} ${ty}`);
+  const box = await canvas.boundingBox();
+  assert.ok(box, "canvas is not visible");
+  await page.mouse.move(box.x + from.x, box.y + from.y);
+  await page.waitForTimeout(300);
+  await page.mouse.down();
+  await page.mouse.move(box.x + to.x, box.y + to.y, { steps: 20 });
+  await page.waitForTimeout(300);
+  await page.mouse.up();
+}
+
+async function guidedEarly(page, canvas, signal, prompt) {
+  const spin1 = signal("SLOTBOUND_WEB_EARLY_SPIN1", 30000);
+  await click(canvas, prompt);
+  await spin1;
+  const win1 = signal("SLOTBOUND_WEB_EARLY_WIN1 ", 90000);
+  await page.keyboard.press("Space");
+  assert.equal(await win1, "SLOTBOUND_WEB_EARLY_WIN1 Archer");
+  const spin2 = signal("SLOTBOUND_WEB_EARLY_SPIN2", 30000);
+  await canvas.click({ position: { x: 10, y: 10 } });
+  await spin2;
+  const win2 = signal("SLOTBOUND_WEB_EARLY_WIN2 ", 90000);
+  await page.keyboard.press("Space");
+  assert.equal(await win2, "SLOTBOUND_WEB_EARLY_WIN2 Warrior");
+  const hover = signal("SLOTBOUND_WEB_EARLY_HOVER ", 30000);
+  await canvas.click({ position: { x: 10, y: 10 } });
+  const move1 = signal("SLOTBOUND_WEB_EARLY_MOVE_ARCHER ", 30000);
+  await canvas.hover({ position: await canvasPosition(canvas, await hover) });
+  const move2 = signal("SLOTBOUND_WEB_EARLY_MOVE_WARRIOR ", 30000);
+  await dragGuided(page, canvas, await move1);
+  const ready = signal("SLOTBOUND_WEB_EARLY_READY ", 30000);
+  await dragGuided(page, canvas, await move2);
+  assert.equal(await ready, "SLOTBOUND_WEB_EARLY_READY Archer Warrior front");
 }
 
 async function traitAndWaveFixture(page, canvas, signal) {
@@ -146,7 +184,7 @@ async function pauseAndReturn(page, canvas, signal, pause) {
 const scenario = soloSmoke
   ? "Slotbound enters the tutorial, inspects traits, pauses a wave and returns to an interactive menu"
   : "Slotbound opens and closes its actual settings menu in a cross-origin iframe";
-test(scenario, { timeout: soloSmoke ? 240000 : 65000 }, async (t) => {
+test(scenario, { timeout: soloSmoke ? 420000 : 65000 }, async (t) => {
   const server = createServer(serve);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -176,8 +214,9 @@ test(scenario, { timeout: soloSmoke ? 240000 : 65000 }, async (t) => {
   });
   const canvas = page.frameLocator("iframe").locator("#canvas");
   if (soloSmoke) {
-    await guidedEntry(page, canvas, signal, `http://127.0.0.1:${server.address().port}`);
-    t.diagnostic("Guided Stage 1 Nudge entry reached the drawn Start/Skip prompt");
+    const prompt = await guidedEntry(page, canvas, signal, `http://127.0.0.1:${server.address().port}`);
+    await guidedEarly(page, canvas, signal, prompt);
+    t.diagnostic("Guided Stage 1 Nudge entry reached the drawn first Ready after both unit moves");
     const pause = await traitAndWaveFixture(page, canvas, signal);
     await pauseAndReturn(page, canvas, signal, pause);
     t.diagnostic("Guided absorb and trait fixture, battle pause and return-to-menu checks completed");

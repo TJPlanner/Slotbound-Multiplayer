@@ -17,6 +17,7 @@ local modalSignaled = false
 local webMenu = require("src.web_menu_build")
 local pauseStage
 local pausedClock
+local observeEarlyDraw
 
 local function signalPosition(signal, x, y)
 	print(("%s %.2f %.2f"):format(signal, x * (screenScaleX or screenScale) + screenOffsetX, y * (screenScaleY or screenScale) + screenOffsetY))
@@ -34,10 +35,16 @@ function tutorial.draw(...)
 		and state.buttons.start and state.buttons.skip then
 		assert(phase == "spin" and battlefield.stage == 1 and battlefield.difficulty == 1, "wrong guided run")
 		assert(require("src.game.machines").get() == "nudge", "wrong guided machine")
-		print("SLOTBOUND_WEB_GUIDED_PROMPT 1 1 nudge start skip")
+		local start
+		for _, rect in ipairs(tutorial.padTargets(ui)) do
+			if rect.id == "start" then start = rect end
+		end
+		assert(start, "tutorial Start target missing")
+		signalRect("SLOTBOUND_WEB_GUIDED_PROMPT", start)
 		promptDrawn = true
-		guided = "observed"
+		guided = "start"
 	end
+	if observeEarlyDraw then observeEarlyDraw(state) end
 	if step == "drag" and tutorial.isAbsorbModalStep() and not modalSignaled
 		and battlefield.imprintModal and battlefield.imprintModal.active then
 		assert(battlefield.imprintModal.absorber == archer and battlefield.imprintModal.victim == victim,
@@ -96,6 +103,71 @@ local function hitPosition(unit)
 	end
 	assert(xHit, "no hittable " .. unit.sym .. " sprite")
 	return xHit, yHit
+end
+
+local function signalMove(name, unit, targetX, targetY)
+	local x, y = hitPosition(unit)
+	local sx, sy = screenScaleX or screenScale, screenScaleY or screenScale
+	print(("%s %.2f %.2f %.2f %.2f"):format(name,
+		x * sx + screenOffsetX, y * sy + screenOffsetY,
+		(x + targetX - unit.x) * sx + screenOffsetX, (y + targetY - unit.y) * sy + screenOffsetY))
+end
+
+local earlyArcher, earlyWarrior, archerX, archerY, warriorX, warriorY
+local function assertReadyDrawn()
+	for i = 1, 10 do
+		local name, readyRect = debug.getupvalue(tutorial.hitTestBattleReady, i)
+		if not name then break end
+		if name == "fn44" then
+			local rect = assert(readyRect(ui, lastLayout), "drawn Ready icon missing")
+			assert(rect.icon and rect.w > 0 and rect.h > 0, "invalid drawn Ready icon")
+			assert(tutorial.hitTestBattleReady(ui, lastLayout, rect.x + rect.w / 2, rect.y + rect.h / 2))
+			return
+		end
+	end
+	error("Ready geometry unavailable")
+end
+
+observeEarlyDraw = function(state)
+	if step ~= "prompt" or not tutorial.isRunning() or (state.stepT or 0) < 0.99 then return end
+	if guided == "start" and state.step == STEP_SLOT and slotBgAnim.state == "done" then
+		print("SLOTBOUND_WEB_EARLY_SPIN1")
+		guided = "win1"
+	elseif guided == "win1" and state.step == STEP_ARCHER_WIN and tutorial.canContinueFromWin() then
+		earlyArcher = assert(battlefield.rosterUnits[state.archerRosterIndex], "missing guided Archer")
+		assert(earlyArcher.sym == "A", "first guided spin did not produce Archer")
+		print("SLOTBOUND_WEB_EARLY_WIN1 Archer")
+		guided = "spin2"
+	elseif guided == "spin2" and state.step == STEP_SECOND_SPIN then
+		print("SLOTBOUND_WEB_EARLY_SPIN2")
+		guided = "win2"
+	elseif guided == "win2" and state.step == STEP_WARRIOR_WIN and tutorial.canContinueFromWin() then
+		earlyWarrior = assert(battlefield.rosterUnits[state.warriorRosterIndex], "missing guided Warrior")
+		assert(earlyWarrior.sym == "W" and earlyWarrior ~= earlyArcher, "second guided spin did not produce Warrior")
+		print("SLOTBOUND_WEB_EARLY_WIN2 Warrior")
+		guided = "hover"
+	elseif guided == "hover" and state.step == STEP_UNIT_HOVER then
+		signalPosition("SLOTBOUND_WEB_EARLY_HOVER", hitPosition(earlyArcher))
+		guided = "move1"
+	elseif guided == "move1" and state.step == STEP_POSITION and lastLayout and lastLayout.right then
+		archerX, archerY = earlyArcher.x, earlyArcher.y
+		warriorX, warriorY = earlyWarrior.x, earlyWarrior.y
+		local minX, maxX, minY, maxY = battlefield:getRosterClamp(lastLayout.right)
+		assert(maxX - minX > 80, "roster area too narrow")
+		signalMove("SLOTBOUND_WEB_EARLY_MOVE_ARCHER", earlyArcher, minX + 16, (minY + maxY) / 2)
+		guided = "move2"
+	elseif guided == "move2" and state.step == STEP_POSITION and state.movedArcher then
+		local minX, maxX, minY, maxY = battlefield:getRosterClamp(lastLayout.right)
+		signalMove("SLOTBOUND_WEB_EARLY_MOVE_WARRIOR", earlyWarrior, maxX - 16, (minY + maxY) / 2)
+		guided = "ready"
+	elseif guided == "ready" and state.step == STEP_BATTLE_READY then
+		assertReadyDrawn()
+		assert(state.movedArcher and state.movedWarrior and earlyWarrior.x > earlyArcher.x + 4, "incorrect formation")
+		assert(earlyArcher.x ~= archerX or earlyArcher.y ~= archerY, "Archer did not move")
+		assert(earlyWarrior.x ~= warriorX or earlyWarrior.y ~= warriorY, "Warrior did not move")
+		print("SLOTBOUND_WEB_EARLY_READY Archer Warrior front")
+		guided, frames = "observed", 0
+	end
 end
 
 local function startTraitInspection()
@@ -248,7 +320,7 @@ local function observeBetweenPause()
 end
 
 function love.update(dt)
-	originalUpdate(step == "menu" and dt or step == "intro" and 1 / 10
+	originalUpdate((step == "menu" or step == "prompt") and dt or step == "intro" and 1 / 10
 		or (step == "battle" and pauseStage ~= "settle" and not ui.pauseOverlayState.active and 1 / 200 or 1 / 20))
 	frames = frames + 1
 	if step == "menu" then
@@ -256,7 +328,7 @@ function love.update(dt)
 		if promptDrawn then
 			step, frames = "prompt", 0
 		end
-	elseif step == "prompt" and frames == 120 then
+	elseif step == "prompt" and guided == "observed" and frames >= 120 then
 		tutorial.stop()
 		startTraitInspection()
 	elseif step == "intro" and battlefield.rosterUnits[2] and __slotCanStartBattleNow() then
