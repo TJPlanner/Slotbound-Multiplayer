@@ -7,9 +7,60 @@ local tutorial = require("src.ui.tutorial")
 local imprint = require("src.ui.imprint")
 local archer
 local archerPinned
+local menu = require("src.ui.mainmenu")
+local mode = require("src.ui.flow").mode_select
+local guided = "play"
+local guidedFrames = 0
+local promptDrawn = false
 
 local function signalPosition(signal, x, y)
-	print(("%s %.2f %.2f"):format(signal, x * screenScale + screenOffsetX, y * screenScale + screenOffsetY))
+	print(("%s %.2f %.2f"):format(signal, x * (screenScaleX or screenScale) + screenOffsetX, y * (screenScaleY or screenScale) + screenOffsetY))
+end
+
+local function signalRect(name, rect)
+	signalPosition(name, rect.x + rect.w / 2, rect.y + rect.h / 2)
+end
+
+local originalTutorialDraw = tutorial.draw
+function tutorial.draw(...)
+	originalTutorialDraw(...)
+	local _, state = debug.getupvalue(tutorial.getStep, 1)
+	if guided == "prompt" and tutorial.isActive() and state.t >= 0.99 and state.buttons
+		and state.buttons.start and state.buttons.skip then
+		assert(phase == "spin" and battlefield.stage == 1 and battlefield.difficulty == 1, "wrong guided run")
+		assert(require("src.game.machines").get() == "nudge", "wrong guided machine")
+		print("SLOTBOUND_WEB_GUIDED_PROMPT 1 1 nudge start skip")
+		promptDrawn = true
+		guided = "observed"
+	end
+end
+
+local function observeGuided()
+	guidedFrames = guidedFrames + 1
+	local select = menu.stageSelect
+	if guided == "play" and guidedFrames > 60 and phase == "menu"
+		and not (StartupSplash and StartupSplash.isActive()) and menu.buttons[1].rect
+		and menu.inputCooldown == 0 then
+		signalRect("SLOTBOUND_WEB_GUIDED_PLAY", menu.buttons[1].rect)
+		guided = "mode"
+	elseif guided == "mode" and mode.isOpen() and mode.state.phase == "idle" then
+		mode.padTargets(function(rect)
+			if rect.id == "mode1" then
+				signalRect("SLOTBOUND_WEB_GUIDED_CAMPAIGN", rect)
+				guided = "stage"
+			end
+		end)
+	elseif guided == "stage" and select.active and select.phase == "idle"
+		and select.stageRects and select.stageRects[1] then
+		signalRect("SLOTBOUND_WEB_GUIDED_STAGE", select.stageRects[1])
+		guided = "difficulty"
+	elseif guided == "difficulty" and select.diffActive and select.selectedStage == 1
+		and select.diffRects and select.diffRects[1] and not select.diffRects[1].hidden
+		and select.diffAppearProg and (select.diffAppearProg[1] or 0) >= 0.99 then
+		signalRect("SLOTBOUND_WEB_GUIDED_DIFFICULTY", select.diffRects[1])
+		guided = "prompt"
+	end
+	assert(guidedFrames < 3600 or promptDrawn, "guided entry stalled at " .. guided)
 end
 
 local function signalArcherPosition()
@@ -70,9 +121,15 @@ local function startBattle()
 end
 
 function love.update(dt)
-	originalUpdate(step == "intro" and 1 / 10 or 1 / 20)
+	originalUpdate(step == "menu" and dt or step == "intro" and 1 / 10 or 1 / 20)
 	frames = frames + 1
-	if step == "menu" and frames == 30 then
+	if step == "menu" then
+		observeGuided()
+		if promptDrawn then
+			step, frames = "prompt", 0
+		end
+	elseif step == "prompt" and frames == 120 then
+		tutorial.stop()
 		startTraitInspection()
 	elseif step == "intro" and battlefield.rosterUnits[1] and __slotCanStartBattleNow() then
 		finishAbsorb()

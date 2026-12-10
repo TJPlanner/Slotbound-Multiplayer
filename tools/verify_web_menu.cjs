@@ -35,8 +35,49 @@ function serve(request, response) {
   file.once("open", () => file.pipe(response.writeHead(200, { "Content-Type": type })));
 }
 
+async function canvasPosition(canvas, message) {
+  const [, x, y] = message.split(" ").map(Number);
+  return canvas.evaluate((element, [x, y]) => ({
+    x: x * element.clientWidth / element.width,
+    y: y * element.clientHeight / element.height,
+  }), [x, y]);
+}
+
+async function guidedEntry(page, canvas, signal, url) {
+  const [play] = await Promise.all([signal("SLOTBOUND_WEB_GUIDED_PLAY ", 45000), page.goto(url)]);
+  assert.equal(await canvas.evaluate(() => globalThis.crossOriginIsolated), false);
+  async function clickAndWait(current, next, timeout = 30000) {
+    const position = await canvasPosition(canvas, current);
+    const [message] = await Promise.all([signal(next, timeout), canvas.click({ position })]);
+    return message;
+  }
+  const campaign = await clickAndWait(play, "SLOTBOUND_WEB_GUIDED_CAMPAIGN ");
+  const stage = await clickAndWait(campaign, "SLOTBOUND_WEB_GUIDED_STAGE ");
+  const difficulty = await clickAndWait(stage, "SLOTBOUND_WEB_GUIDED_DIFFICULTY ");
+  const prompt = await clickAndWait(difficulty, "SLOTBOUND_WEB_GUIDED_PROMPT ", 90000);
+  assert.equal(prompt, "SLOTBOUND_WEB_GUIDED_PROMPT 1 1 nudge start skip");
+}
+
+async function traitAndWaveFixture(canvas, signal) {
+  const archer = await signal("SLOTBOUND_WEB_TRAIT_ARCHER ", 90000);
+  const position = await canvasPosition(canvas, archer);
+  const [icon] = await Promise.all([
+    signal("SLOTBOUND_WEB_TRAIT_ICON ", 30000),
+    signal("SLOTBOUND_WEB_TRAIT_ARCHER_PINNED"),
+    canvas.click({ position }),
+  ]);
+  const completed = signal("SLOTBOUND_WEB_TRAIT_COMPLETE", 30000);
+  const [result] = await Promise.all([
+    signal("SLOTBOUND_WEB_SOLO_SETTLED ", 110000),
+    completed,
+    canvasPosition(canvas, icon).then((position) => canvas.hover({ position })),
+  ]);
+  assert.match(result, /^SLOTBOUND_WEB_SOLO_SETTLED (victory|defeat)$/);
+  return result;
+}
+
 const scenario = soloSmoke
-  ? "Slotbound completes trait inspection and settles a local wave in a cross-origin iframe"
+  ? "Slotbound enters the tutorial through the menu, inspects traits, and settles a local wave in a cross-origin iframe"
   : "Slotbound opens and closes its actual settings menu in a cross-origin iframe";
 test(scenario, { timeout: soloSmoke ? 240000 : 65000 }, async (t) => {
   const server = createServer(serve);
@@ -67,31 +108,11 @@ test(scenario, { timeout: soloSmoke ? 240000 : 65000 }, async (t) => {
     return message.text();
   });
   const canvas = page.frameLocator("iframe").locator("#canvas");
-  async function canvasPosition(message) {
-    const [, x, y] = message.split(" ").map(Number);
-    return canvas.evaluate((element, [x, y]) => ({
-      x: x * element.clientWidth / element.width,
-      y: y * element.clientHeight / element.height,
-    }), [x, y]);
-  }
   if (soloSmoke) {
-    const [archer] = await Promise.all([
-      signal("SLOTBOUND_WEB_TRAIT_ARCHER ", 90000),
-      page.goto(`http://127.0.0.1:${server.address().port}`),
-    ]);
-    const position = await canvasPosition(archer);
-    const [icon] = await Promise.all([
-      signal("SLOTBOUND_WEB_TRAIT_ICON ", 30000),
-      signal("SLOTBOUND_WEB_TRAIT_ARCHER_PINNED"),
-      canvas.click({ position }),
-    ]);
-    const completed = signal("SLOTBOUND_WEB_TRAIT_COMPLETE", 30000);
-    const [result] = await Promise.all([
-      signal("SLOTBOUND_WEB_SOLO_SETTLED ", 110000),
-      completed,
-      canvasPosition(icon).then((position) => canvas.hover({ position })),
-    ]);
-    assert.match(result, /^SLOTBOUND_WEB_SOLO_SETTLED (victory|defeat)$/);
+    await guidedEntry(page, canvas, signal, `http://127.0.0.1:${server.address().port}`);
+    t.diagnostic("Guided Stage 1 Nudge entry reached the drawn Start/Skip prompt");
+    const result = await traitAndWaveFixture(canvas, signal);
+    t.diagnostic(`Post-absorb trait fixture completed; separate first wave: ${result}`);
     assert.deepEqual(errors, []);
     return;
   }
@@ -100,7 +121,7 @@ test(scenario, { timeout: soloSmoke ? 240000 : 65000 }, async (t) => {
     page.goto(`http://127.0.0.1:${server.address().port}`),
   ]);
   assert.equal(await canvas.evaluate(() => globalThis.crossOriginIsolated), false);
-  const position = await canvasPosition(ready);
+  const position = await canvasPosition(canvas, ready);
   await Promise.all([signal("SLOTBOUND_WEB_SETTINGS_OPEN"), canvas.click({ position })]);
   await Promise.all([signal("SLOTBOUND_WEB_SETTINGS_CLOSED"), page.keyboard.press("Escape")]);
   assert.deepEqual(errors, []);

@@ -73,10 +73,12 @@ SLOTBOUND_WEB_SOLO_SMOKE=1 node --test tools/verify_web_menu.cjs
 In the browser tutorial, left-click the Archer to pin its traits panel, then
 hover the glowing trait icon until the tutorial advances.
 
-The smoke starts at the post-absorb tutorial step and uses real Chromium
-pointer input to pin the Archer panel and hover the trait. It then seeds a
-fresh Stage 1 run and uses the Lua input handlers to settle the first wave.
-Its test hook is not in either normal artifact.
+The smoke uses Chromium pointer input through Play, Campaign, Stage 1 and
+difficulty selection to reach the drawn tutorial Start/Skip prompt in a fresh
+Nudge run. It does not automate the full tutorial. Afterwards a separate
+post-absorb fixture uses real pointer input to pin the Archer panel and hover
+the trait, then seeds another Stage 1 run and uses the Lua input handlers to
+settle the first wave. Its test hook is not in either normal artifact.
 
 ## 仓库目录结构
 
