@@ -2685,7 +2685,7 @@ function drawDisplayModeTransitionOverlay()
 end
 
 function startMenuPlayTransition(a1, a2, a3)
-	if webMenu.enabled then
+	if webMenu.menuOnly then
 		print("Gameplay is unavailable in the browser menu preview.")
 		return false
 	end
@@ -10474,7 +10474,7 @@ function restartGameSession(snapshot)
 		v1 = snapshot
 	end
 
-	if webMenu.enabled and v1 == "spin" then
+	if webMenu.menuOnly and v1 == "spin" then
 		print("Gameplay is unavailable in the browser menu preview.")
 		return false
 	end

@@ -5,8 +5,11 @@ end
 local s1
 -- 原生 C 概率与保底动态库 (native/slotbound_luck.dll) 的 LuaJIT FFI 桥接层
 local nativeBridge = {}
-local REQUIRE_NATIVE_LUCK = not require("src.web_menu_build").enabled
-local okFfi, ffi = pcall(require, "ffi")
+local webBuild = require("src.web_menu_build").enabled
+local okFfi, ffi
+if not webBuild then
+	okFfi, ffi = pcall(require, "ffi")
+end
 
 if okFfi then
 	if not pcall(ffi.typeof, "SbPityState") then
@@ -65,8 +68,18 @@ if okFfi then
 	end
 end
 
-if REQUIRE_NATIVE_LUCK and not nativeBridge.api then
+if webBuild then
+	nativeBridge.api = require("src.game.web_luck")
+elseif not nativeBridge.api then
 	error("SB_NATIVE_LUCK_UNAVAILABLE", 0)
+end
+
+function nativeBridge.weights(count)
+	return nativeBridge.ffi and nativeBridge.ffi.new("double[?]", count) or {}
+end
+
+function nativeBridge.pityBuffer()
+	return nativeBridge.ffi and nativeBridge.ffi.new("SbPityState[1]") or {}
 end
 
 function nativeBridge.flag(value)
@@ -354,7 +367,7 @@ function M.getWaveRuleChance(opts)
 			return 0, nil
 		end
 
-		local chancesBuf = bridge.ffi.new("double[6]")
+		local chancesBuf = bridge.weights(6)
 
 		for i = 1, 6 do
 			chancesBuf[i - 1] = bridge.number(early.chances and early.chances[i])
@@ -450,8 +463,8 @@ function M.chooseWeightedCorrectionCandidate(correctionCandidates, rng)
 		rng = rng or math.random
 
 		local symbolWeights = Constants and Constants.slot and Constants.slot.symbolWeights or {}
-		local symbolWeightsBuf = bridge.ffi.new("double[6]")
-		local candidateWeightsBuf = bridge.ffi.new("double[?]", #correctionCandidates)
+		local symbolWeightsBuf = bridge.weights(6)
+		local candidateWeightsBuf = bridge.weights(#correctionCandidates)
 
 		for i, symbol in ipairs(SYMBOLS) do
 			symbolWeightsBuf[i - 1] = math.max(0, bridge.number(symbolWeights[symbol]))
@@ -585,9 +598,8 @@ local s7
 local pityApi = {}
 
 if bridge.api then
-	local ffi2 = bridge.ffi
 	local api = bridge.api
-	local pityState = ffi2.new("SbPityState[1]")
+	local pityState = bridge.pityBuffer()
 
 	function pityApi.reset()
 		api.SbPityReset(pityState)
@@ -646,8 +658,6 @@ if bridge.api then
 	end
 
 	pityApi.reset()
-elseif REQUIRE_NATIVE_LUCK then
-	error("SB_NATIVE_LUCK_UNAVAILABLE", 0)
 end
 
 local pity = pityApi

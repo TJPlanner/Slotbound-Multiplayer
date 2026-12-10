@@ -49,6 +49,31 @@ To check the real Settings interaction inside a local cross-origin iframe,
 make Playwright and its Chromium browser available, then run
 `node --test tools/verify_web_menu.cjs` after building.
 
+### Local solo preview
+
+```sh
+python3 tools/build_web_menu.py --solo
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/web-solo
+```
+
+This opt-in build enables the original local game loop with a portable Lua
+luck and pity backend. It does not connect to a server, persist progress, or
+preload desktop gameplay audio. The default build remains menu-only.
+
+To compare the Lua backend with the C reference, run
+`python3 tools/verify_web_luck.py` on Linux with `cc` and `lua5.1` installed
+(override either command with `CC` or `LUA`). To exercise the first Nudge wave
+in Chromium, build the separate test artifact and run:
+
+```sh
+python3 tools/build_web_menu.py --solo-smoke
+SLOTBOUND_WEB_SOLO_SMOKE=1 node --test tools/verify_web_menu.cjs
+```
+
+The smoke seeds local randomness and calls the existing Lua input handlers
+after starting a fresh Stage 1 run. Its test hook is not in either normal
+artifact.
+
 ## 仓库目录结构
 
 ```text

@@ -1,6 +1,7 @@
-local M = {
-	enabled = love and love.filesystem and love.filesystem.getInfo("web-menu.flag", "file") ~= nil
-}
+local filesystem = love and love.filesystem
+local menuOnly = filesystem and filesystem.getInfo("web-menu.flag", "file") ~= nil
+local solo = filesystem and filesystem.getInfo("web-solo.flag", "file") ~= nil
+local M = { enabled = menuOnly or solo, menuOnly = menuOnly }
 
 local announced = false
 

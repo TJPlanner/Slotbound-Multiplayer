@@ -5,6 +5,8 @@ const { join } = require("node:path");
 const { test } = require("node:test");
 const { chromium } = require("playwright");
 
+const soloSmoke = process.env.SLOTBOUND_WEB_SOLO_SMOKE === "1";
+const output = soloSmoke ? "web-solo-smoke" : "web-menu";
 const assets = {
   "/index.html": "text/html",
   "/game.js": "text/javascript",
@@ -28,12 +30,15 @@ function serve(request, response) {
     response.writeHead(404).end();
     return;
   }
-  const file = createReadStream(join(__dirname, "../dist/web-menu", request.url));
+  const file = createReadStream(join(__dirname, "../dist", output, request.url));
   file.once("error", (error) => response.writeHead(error.code === "ENOENT" ? 404 : 500).end());
   file.once("open", () => file.pipe(response.writeHead(200, { "Content-Type": type })));
 }
 
-test("Slotbound opens and closes its actual settings menu in a cross-origin iframe", { timeout: 65000 }, async (t) => {
+const scenario = soloSmoke
+  ? "Slotbound settles a local wave in a cross-origin iframe"
+  : "Slotbound opens and closes its actual settings menu in a cross-origin iframe";
+test(scenario, { timeout: soloSmoke ? 180000 : 65000 }, async (t) => {
   const server = createServer(serve);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -61,6 +66,15 @@ test("Slotbound opens and closes its actual settings menu in a cross-origin ifra
     assert.ok(message.text().startsWith(prefix), message.text());
     return message.text();
   });
+  if (soloSmoke) {
+    const [result] = await Promise.all([
+      signal("SLOTBOUND_WEB_SOLO_SETTLED ", 170000),
+      page.goto(`http://127.0.0.1:${server.address().port}`),
+    ]);
+    assert.match(result, /^SLOTBOUND_WEB_SOLO_SETTLED (victory|defeat)$/);
+    assert.deepEqual(errors, []);
+    return;
+  }
   const [ready] = await Promise.all([
     signal("SLOTBOUND_WEB_MENU_READY ", 45000),
     page.goto(`http://127.0.0.1:${server.address().port}`),

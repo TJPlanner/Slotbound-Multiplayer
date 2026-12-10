@@ -59,7 +59,7 @@ local function fn4()
 
 	local ok, res = pcall(love.graphics.newCanvas, s1, s2, {
 		dpiscale = 1,
-		format = "rgba8",
+		format = require("src.web_menu_build").enabled and "normal" or "rgba8",
 		msaa = 0
 	})
 
