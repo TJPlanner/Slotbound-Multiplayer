@@ -23,6 +23,11 @@ const assets = {
 };
 
 function serve(request, response, directory = output) {
+  if (request.url === "/web_pas_codec.mjs") {
+    response.writeHead(200, { "Content-Type": "text/javascript" });
+    createReadStream(join(__dirname, "web_pas_codec.mjs")).pipe(response);
+    return;
+  }
   if (request.url === "/") {
     const port = request.socket.localPort;
     response.writeHead(200, { "Content-Type": "text/html" });
@@ -316,6 +321,22 @@ function measureFixture(t, name, encoded) {
   t.diagnostic(`${name}: native=${bytes.length} envelope=${size} margin=${65536 - size}${compression} bytes`);
 }
 
+async function browserFixture(page, t, name, hex) {
+  const packed = await page.evaluate(async (source) => {
+    const { encodeCheckpoint, decodeCheckpoint } = await import("/web_pas_codec.mjs");
+    const bytes = Uint8Array.from(source.match(/../g), (pair) => parseInt(pair, 16));
+    const data = await encodeCheckpoint(bytes);
+    const restored = await decodeCheckpoint(data);
+    if (restored.length !== bytes.length || !restored.every((byte, i) => byte === bytes[i])) {
+      throw new Error("browser codec byte mismatch");
+    }
+    return data;
+  }, hex);
+  assert.equal(packed.codec, "gzip-base64-v1");
+  const size = Buffer.byteLength(canonicalJson(fixtureEnvelope(packed)));
+  t.diagnostic(`${name}: browser codec envelope=${size} margin=${65536 - size} bytes`);
+}
+
 if (soloSmoke) test("late checkpoint envelope sizes", { timeout: 240000 }, async (t) => {
   const server = createServer((request, response) => serve(request, response));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -348,8 +369,69 @@ if (soloSmoke) test("late checkpoint envelope sizes", { timeout: 240000 }, async
   await page.keyboard.press("F9");
   await done;
   assert.deepEqual([...fixtures.keys()].sort(), ["campaign", "endless", "stage6"]);
-  for (const [name, data] of fixtures) measureFixture(t, name, data);
+  for (const [name, data] of fixtures) {
+    measureFixture(t, name, data);
+    await browserFixture(page, t, name, data);
+  }
   assert.deepEqual(errors, []);
+});
+
+if (soloSmoke) test("browser checkpoint codec", { timeout: 120000 }, async (t) => {
+  const server = createServer((request, response) => serve(request, response));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
+  const bomb = gzipSync(Buffer.alloc(48 * 1024 * 1024 + 1)).toString("base64");
+  const result = await page.evaluate(async (oversizedGzip) => {
+    const { encodeCheckpoint, decodeCheckpoint } = await import("/web_pas_codec.mjs");
+    const valid = { codec: "gzip-base64-v1", payload: "AAAA" };
+    const check = async (label, action) => {
+      try { await action(); return `${label}:accepted`; }
+      catch (error) { return `${label}:${error.message}`; }
+    };
+    const binary = new Uint8Array([0, 255, 128, 10, 0, 127]);
+    const restored = await decodeCheckpoint(await encodeCheckpoint(binary));
+    const results = [Array.from(restored).join(",")];
+    const empty = await decodeCheckpoint(await encodeCheckpoint(new Uint8Array()));
+    results.push(`empty:${empty.length}`);
+    const random = crypto.getRandomValues(new Uint8Array(48000));
+    const randomRestored = await decodeCheckpoint(await encodeCheckpoint(random));
+    results.push(`chunks:${randomRestored.every((byte, i) => byte === random[i]) && randomRestored.length === random.length}`);
+    results.push(await check("shape", () => decodeCheckpoint({ codec: valid.codec })));
+    results.push(await check("version", () => decodeCheckpoint({ ...valid, codec: "gzip-base64-v2" })));
+    for (const payload of ["!", "A===", "AB==", "AAAA\n", ""]) {
+      results.push(await check("base64", () => decodeCheckpoint({ ...valid, payload })));
+    }
+    results.push(await check("gzip", () => decodeCheckpoint(valid)));
+    results.push(await check("bytes", () => encodeCheckpoint("not bytes")));
+    results.push(await check("encoded", () => decodeCheckpoint({ ...valid, payload: "A".repeat(65540) })));
+    results.push(await check("encode size", () => encodeCheckpoint(crypto.getRandomValues(new Uint8Array(60000)))));
+    results.push(await check("native", () => encodeCheckpoint(new Uint8Array(48 * 1024 * 1024 + 1))));
+    results.push(await check("inflate", () => decodeCheckpoint({ ...valid, payload: oversizedGzip })));
+    const compression = globalThis.CompressionStream, decompression = globalThis.DecompressionStream;
+    try {
+      globalThis.CompressionStream = undefined;
+      results.push(await check("encode support", () => encodeCheckpoint(binary)));
+      globalThis.DecompressionStream = undefined;
+      results.push(await check("decode support", () => decodeCheckpoint(valid)));
+    } finally {
+      globalThis.CompressionStream = compression;
+      globalThis.DecompressionStream = decompression;
+    }
+    return results;
+  }, bomb);
+  assert.deepEqual(result, [
+    "0,255,128,10,0,127",
+    "empty:0", "chunks:true", "shape:CHECKPOINT_INVALID_SHAPE", "version:CHECKPOINT_UNSUPPORTED_CODEC",
+    ...Array(5).fill("base64:CHECKPOINT_INVALID_BASE64"), "gzip:CHECKPOINT_INVALID_GZIP",
+    "bytes:CHECKPOINT_INVALID_BYTES", "encoded:CHECKPOINT_ENCODED_TOO_LARGE",
+    "encode size:CHECKPOINT_ENCODED_TOO_LARGE", "native:CHECKPOINT_NATIVE_TOO_LARGE",
+    "inflate:CHECKPOINT_NATIVE_TOO_LARGE", "encode support:CHECKPOINT_STREAM_UNSUPPORTED",
+    "decode support:CHECKPOINT_STREAM_UNSUPPORTED",
+  ]);
 });
 
 if (soloSmoke) test("split stage assets preserve bytes and startup archive layout", () => {

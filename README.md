@@ -148,6 +148,26 @@ verifies decompression byte parity, not a production codec decision.
 These local measurements are not Player Shell/PAS persistence evidence; the
 ordinary browser preview still does not save progress.
 
+The standalone `tools/web_pas_codec.mjs` encodes unchanged native bytes as
+`{ codec: "gzip-base64-v1", payload }` using browser gzip streams and padded
+Base64. It is not included in the ordinary preview or wired to persistence.
+Both directions enforce the native 48 MiB limit; decode also limits encoded
+input to 64 KiB and cancels inflation on overflow. Encoded field size is not
+the complete SDK envelope: the SDK remains authoritative on writes. Errors
+use stable `CHECKPOINT_` codes for invalid bytes, shape, Base64 or gzip,
+unsupported codec or streams, and encoded or native size limits.
+
+Run the browser codec and fixture checks with:
+
+```sh
+SLOTBOUND_WEB_SOLO_SMOKE=1 node --test --test-name-pattern='late checkpoint envelope sizes|browser checkpoint codec' tools/verify_web_menu.cjs
+```
+
+Chromium exercises all three synthetic fixtures and measures complete
+representative envelopes with actual codec fields. These repetitive fixtures
+do not establish a worst-case bound. Real iPhone Safari and Android Chrome
+compatibility, actual late-game play and Shell/PAS persistence remain unverified.
+
 ## 仓库目录结构
 
 ```text
