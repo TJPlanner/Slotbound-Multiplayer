@@ -3,6 +3,7 @@ if jit then
 end
 
 local devConfig = require("src.dev_config")
+local webMenu = require("src.web_menu_build")
 
 devConfig.initWindowsUnicodePaths()
 
@@ -1250,6 +1251,10 @@ function love.errorhandler(a1)
 	a1 = tostring(a1)
 
 	local v1 = debug and debug.traceback and debug.traceback("", 2) or ""
+	if webMenu.enabled then
+		print("SLOTBOUND_WEB_ERROR " .. a1 .. "\n" .. v1)
+	end
+
 	local v2 = WindowActivityState or {}
 	local stoneActivated = ui and ui._stoneActivated
 	local unitSpawnBannerState = ui and ui.unitSpawnBannerState
@@ -2680,6 +2685,11 @@ function drawDisplayModeTransitionOverlay()
 end
 
 function startMenuPlayTransition(a1, a2, a3)
+	if webMenu.enabled then
+		print("Gameplay is unavailable in the browser menu preview.")
+		return false
+	end
+
 	if menuPlayTransition.active then
 		return
 	end
@@ -8842,7 +8852,7 @@ function love.load(a1)
 
 	updateScreenScale()
 
-	if SlotPopupTextAtlas and SlotPopupTextAtlas.prewarm then
+	if not webMenu.enabled and SlotPopupTextAtlas and SlotPopupTextAtlas.prewarm then
 		pcall(SlotPopupTextAtlas.prewarm)
 	end
 
@@ -10462,6 +10472,11 @@ function restartGameSession(snapshot)
 		v2 = snapshot.skipIntro == true
 	elseif type(snapshot) == "string" then
 		v1 = snapshot
+	end
+
+	if webMenu.enabled and v1 == "spin" then
+		print("Gameplay is unavailable in the browser menu preview.")
+		return false
 	end
 
 	stopSlotMachineSounds()
@@ -12866,7 +12881,7 @@ function updateScreenScale()
 
 	if not masterCanvas or masterCanvas:getWidth() ~= v1 or masterCanvas:getHeight() ~= v2 then
 		local ok, res = pcall(love.graphics.newCanvas, v1, v2, {
-			format = "rgba8",
+			format = webMenu.enabled and "normal" or "rgba8",
 			msaa = 0
 		})
 
@@ -16857,6 +16872,10 @@ function openMenuSettingsOverlay()
 	v1.page = nil
 
 	playWoodDropSoundDelayed(0.2)
+
+	if webMenu.enabled then
+		print("SLOTBOUND_WEB_SETTINGS_OPEN")
+	end
 end
 
 function closeMenuSettingsOverlay()
@@ -16868,6 +16887,9 @@ function closeMenuSettingsOverlay()
 
 	if v1.open then
 		playWoodUpSound()
+		if webMenu.enabled then
+			print("SLOTBOUND_WEB_SETTINGS_CLOSED")
+		end
 	end
 
 	v1.open = false
@@ -18965,6 +18987,10 @@ function love.draw()
 		end
 
 		__slotDrawFpsCounter()
+
+		if webMenu.enabled and (not StartupSplash or not StartupSplash.isActive()) then
+			webMenu.reportReady(Mainmenu, screenScaleX or screenScale, screenScaleY or screenScale, screenOffsetX, screenOffsetY)
+		end
 
 		return
 	end
@@ -35198,7 +35224,9 @@ function love.quit()
 end
 
 RuntimeDiagnostics.install()
-PresentationPacer.install()
+if not webMenu.enabled then
+	PresentationPacer.install()
+end
 
 if devConfig.ENABLE_DEV_OVERLAY then
 	pcall(function()

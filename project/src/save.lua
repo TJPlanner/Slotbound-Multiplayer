@@ -1,4 +1,5 @@
 local SafeLuaTable = require("src.data.safe_lua_table")
+local webMenu = require("src.web_menu_build")
 local M = {}
 local s1 = "save.dat"
 local s2 = "save.bak"
@@ -852,6 +853,11 @@ local function fn26(a1)
 end
 
 function M.save(a1)
+	if webMenu.enabled then
+		print("Persistent saves are unavailable in the browser menu preview.")
+		return false
+	end
+
 	local v1 = fn2()
 
 	if not fn16(a1) or not SafeLuaTable.validate(a1) then
@@ -893,6 +899,10 @@ function M.save(a1)
 end
 
 function M.load()
+	if webMenu.enabled then
+		return nil
+	end
+
 	local v1 = fn2()
 	local v2 = fn17(fn24(s4)) or fn17(fn24(s5))
 	local v3 = v2 and s4 or nil

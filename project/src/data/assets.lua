@@ -1,3 +1,4 @@
+local webMenu = require("src.web_menu_build")
 local M = {
 	tooltipStatIconFiles = {
 		pwr = "pwr",
@@ -14749,6 +14750,10 @@ function M.load(a1)
 		end
 
 		local function fn23(a2, a3, a4)
+			if webMenu.enabled and not a3:match("^src/audio/ui/") then
+				return
+			end
+
 			local v627 = v625[a2]
 
 			if v627 == nil then
@@ -14776,6 +14781,10 @@ function M.load(a1)
 		end
 
 		local function fn24(a2, a3, a4, a5)
+			if webMenu.enabled and not a3:match("^src/audio/ui/") then
+				return
+			end
+
 			local v627 = v625[a2]
 
 			if v627 == nil then

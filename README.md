@@ -28,6 +28,27 @@
 
 > 使用 VS Code 打开仓库后，直接按 `Ctrl+Shift+B` 即可触发默认的“控制台 + 调试 HUD”启动任务。
 
+## Browser menu preview
+
+From the repository root, build and serve the local static preview:
+
+```sh
+python3 tools/build_web_menu.py
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/web-menu
+```
+
+Open `http://127.0.0.1:8000/`. The build uses the pinned, single-threaded
+love.js 11.4.1 compatibility runtime and does not need cross-origin isolation.
+If the package registry is unavailable, pass `--runtime-tarball` with the
+matching npm archive. The static artifact includes the menu and game assets;
+gameplay and persistent saves are disabled in this preview. The Windows build
+still requires the native luck library and uses its existing startup and save
+paths.
+
+To check the real Settings interaction inside a local cross-origin iframe,
+make Playwright and its Chromium browser available, then run
+`node --test tools/verify_web_menu.cjs` after building.
+
 ## 仓库目录结构
 
 ```text

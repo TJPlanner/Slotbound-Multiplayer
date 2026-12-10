@@ -1295,6 +1295,10 @@ function M.installEarlyErrorHandler()
 	function love.errorhandler(a1)
 		local v1 = debug and debug.traceback and debug.traceback("", 2) or ""
 
+		if require("src.web_menu_build").enabled then
+			print("SLOTBOUND_WEB_ERROR " .. tostring(a1) .. "\n" .. v1)
+		end
+
 		pcall(M.recordFatal, a1, v1, "startup=true")
 
 		if errorhandler then

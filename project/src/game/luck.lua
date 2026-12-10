@@ -5,7 +5,7 @@ end
 local s1
 -- 原生 C 概率与保底动态库 (native/slotbound_luck.dll) 的 LuaJIT FFI 桥接层
 local nativeBridge = {}
-local REQUIRE_NATIVE_LUCK = true
+local REQUIRE_NATIVE_LUCK = not require("src.web_menu_build").enabled
 local okFfi, ffi = pcall(require, "ffi")
 
 if okFfi then
@@ -65,7 +65,7 @@ if okFfi then
 	end
 end
 
-if not nativeBridge.api and (REQUIRE_NATIVE_LUCK or love and love.filesystem and love.filesystem.isFused()) then
+if REQUIRE_NATIVE_LUCK and not nativeBridge.api then
 	error("SB_NATIVE_LUCK_UNAVAILABLE", 0)
 end
 
@@ -646,7 +646,7 @@ if bridge.api then
 	end
 
 	pityApi.reset()
-elseif not pityApi.reset then
+elseif REQUIRE_NATIVE_LUCK then
 	error("SB_NATIVE_LUCK_UNAVAILABLE", 0)
 end
 

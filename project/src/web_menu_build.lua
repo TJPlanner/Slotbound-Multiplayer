@@ -1,0 +1,24 @@
+local M = {
+	enabled = love and love.filesystem and love.filesystem.getInfo("web-menu.flag", "file") ~= nil
+}
+
+local announced = false
+
+function M.reportReady(menu, scaleX, scaleY, offsetX, offsetY)
+	if announced then
+		return
+	end
+
+	for _, button in ipairs(menu.buttons) do
+		if button.id == "settings" and button.rect then
+			local rect = button.rect
+			print(string.format("SLOTBOUND_WEB_MENU_READY %d %d",
+				math.floor(offsetX + (rect.x + rect.w / 2) * scaleX),
+				math.floor(offsetY + (rect.y + rect.h / 2) * scaleY)))
+			announced = true
+			return
+		end
+	end
+end
+
+return M

@@ -1,6 +1,7 @@
 -- Submodule: src.ui.screen.canvas
 
 local M = {}
+local webMenu = require("src.web_menu_build")
 local s1 = 0.0001
 
 local function fn1(a1, a2)
@@ -72,7 +73,7 @@ local function fn4(a1, a2, density)
 
 	local ok, res = pcall(love.graphics.newCanvas, a1, a2, {
 		msaa = 0,
-		format = "rgba8",
+		format = webMenu.enabled and "normal" or "rgba8",
 		dpiscale = density
 	})
 
