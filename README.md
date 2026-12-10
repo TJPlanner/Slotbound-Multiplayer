@@ -78,9 +78,11 @@ hover the glowing trait icon until the tutorial advances.
 
 The smoke uses Chromium input through Play, Campaign, Stage 1 and difficulty
 selection, starts the tutorial, spins for the Archer and Warrior, hovers a
-unit and moves both into formation to reach the drawn first Ready prompt.
-The guided battle and intervening steps to Absorb are not verified. Afterwards
-a separate guided absorb fixture seeds an Archer and Spearman at the drag step,
+unit and moves both into formation to reach the drawn first Ready prompt. It
+clicks Ready, observes the first wave victory, acknowledges the reward, spins
+for a Spearman and uses the guided Nudge and Absorb controls to reach the drag
+step with the same roster. The rest of the full tutorial is not verified.
+Afterwards a separate guided absorb fixture seeds an Archer and Spearman at the drag step,
 then uses real pointer input to drag and confirm the absorb, pin the Archer
 panel and hover the trait. It then seeds another Stage 1 run and uses Lua input
 handlers to start the first wave. Chromium tests pausing, resuming, the battle

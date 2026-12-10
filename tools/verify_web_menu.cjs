@@ -100,7 +100,33 @@ async function guidedEarly(page, canvas, signal, prompt) {
   await dragGuided(page, canvas, signal, await move1, "archer");
   const ready = signal("SLOTBOUND_WEB_EARLY_READY ", 90000);
   await dragGuided(page, canvas, signal, await move2, "warrior");
-  assert.equal(await ready, "SLOTBOUND_WEB_EARLY_READY Archer Warrior front");
+  return ready;
+}
+
+async function guidedBattle(page, canvas, signal, ready) {
+  const victory = signal("SLOTBOUND_WEB_GUIDED_VICTORY ", 180000);
+  await click(canvas, ready);
+  assert.equal(await victory, "SLOTBOUND_WEB_GUIDED_VICTORY wave1");
+  const rewardSpin = signal("SLOTBOUND_WEB_GUIDED_REWARD_SPIN", 90000);
+  await canvas.click({ position: { x: 10, y: 10 } });
+  await rewardSpin;
+  const moreSpin = signal("SLOTBOUND_WEB_GUIDED_MORE_SPIN ", 120000);
+  await page.keyboard.press("Space");
+  assert.equal(await moreSpin, "SLOTBOUND_WEB_GUIDED_MORE_SPIN Spearman");
+  const nudge = signal("SLOTBOUND_WEB_GUIDED_NUDGE ", 120000);
+  await page.keyboard.press("Space");
+  const win = signal("SLOTBOUND_WEB_GUIDED_NUDGE_WIN ", 120000);
+  await click(canvas, await nudge);
+  assert.equal(await win, "SLOTBOUND_WEB_GUIDED_NUDGE_WIN Warrior");
+  const absorb = signal("SLOTBOUND_WEB_GUIDED_ABSORB ", 90000);
+  await canvas.click({ position: { x: 10, y: 10 } });
+  const absorbPosition = await canvasPosition(canvas, await absorb);
+  const hovered = signal("SLOTBOUND_WEB_GUIDED_ABSORB_HOVER", 60000);
+  await canvas.hover({ position: absorbPosition });
+  await hovered;
+  const drag = signal("SLOTBOUND_WEB_GUIDED_ABSORB_DRAG ", 90000);
+  await canvas.click({ position: absorbPosition });
+  assert.equal(await drag, "SLOTBOUND_WEB_GUIDED_ABSORB_DRAG Archer Warrior Spearman");
 }
 
 async function traitAndWaveFixture(page, canvas, signal) {
@@ -191,7 +217,7 @@ async function pauseAndReturn(page, canvas, signal, pause) {
 const scenario = soloSmoke
   ? "Slotbound enters the tutorial, inspects traits, pauses a wave and returns to an interactive menu"
   : "Slotbound opens and closes its actual settings menu in a cross-origin iframe";
-test(scenario, { timeout: soloSmoke ? 600000 : 65000 }, async (t) => {
+test(scenario, { timeout: soloSmoke ? 900000 : 65000 }, async (t) => {
   const server = createServer(serve);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -233,8 +259,9 @@ test(scenario, { timeout: soloSmoke ? 600000 : 65000 }, async (t) => {
   const canvas = page.frameLocator("iframe").locator("#canvas");
   if (soloSmoke) {
     const prompt = await guidedEntry(page, canvas, signal, `http://127.0.0.1:${server.address().port}`);
-    await guidedEarly(page, canvas, signal, prompt);
-    t.diagnostic("Guided Stage 1 Nudge entry reached the drawn first Ready after both unit moves");
+    const ready = await guidedEarly(page, canvas, signal, prompt);
+    await guidedBattle(page, canvas, signal, ready);
+    t.diagnostic("Guided Stage 1 victory, reward spins and Nudge reached Absorb drag with the same roster");
     const pause = await traitAndWaveFixture(page, canvas, signal);
     await pauseAndReturn(page, canvas, signal, pause);
     t.diagnostic("Guided absorb and trait fixture, battle pause and return-to-menu checks completed");

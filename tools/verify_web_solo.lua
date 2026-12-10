@@ -18,6 +18,8 @@ local webMenu = require("src.web_menu_build")
 local pauseStage
 local pausedClock
 local observeEarlyDraw
+local observeGuidedBattleDraw
+local observeGuidedBattle
 local mouseMoves, moveBaseline = 0, 0
 local originalMouseMoved = love.mousemoved
 function love.mousemoved(...)
@@ -51,6 +53,8 @@ function tutorial.draw(...)
 		guided = "start"
 	end
 	if observeEarlyDraw then observeEarlyDraw(state) end
+	if observeGuidedBattle then observeGuidedBattle(state, true) end
+	if observeGuidedBattleDraw then observeGuidedBattleDraw(state) end
 	if step == "drag" and tutorial.isAbsorbModalStep() and not modalSignaled
 		and battlefield.imprintModal and battlefield.imprintModal.active then
 		assert(battlefield.imprintModal.absorber == archer and battlefield.imprintModal.victim == victim,
@@ -157,7 +161,7 @@ local function observeEarlyDrag(state)
 	end
 end
 
-local function assertReadyDrawn()
+local function readyDrawn()
 	for i = 1, 10 do
 		local name, readyRect = debug.getupvalue(tutorial.hitTestBattleReady, i)
 		if not name then break end
@@ -165,7 +169,7 @@ local function assertReadyDrawn()
 			local rect = assert(readyRect(ui, lastLayout), "drawn Ready icon missing")
 			assert(rect.icon and rect.w > 0 and rect.h > 0, "invalid drawn Ready icon")
 			assert(tutorial.hitTestBattleReady(ui, lastLayout, rect.x + rect.w / 2, rect.y + rect.h / 2))
-			return
+			return rect
 		end
 	end
 	error("Ready geometry unavailable")
@@ -206,11 +210,107 @@ observeEarlyDraw = function(state)
 		moveBaseline = mouseMoves
 		guided = "warrior_hover"
 	elseif guided == "ready" and state.step == STEP_BATTLE_READY then
-		assertReadyDrawn()
+		local rect = readyDrawn()
 		assert(state.movedArcher and state.movedWarrior and earlyWarrior.x > earlyArcher.x + 4, "incorrect formation")
 		assert(earlyArcher.x ~= archerX or earlyArcher.y ~= archerY, "Archer did not move")
 		assert(earlyWarrior.x ~= warriorX or earlyWarrior.y ~= warriorY, "Warrior did not move")
-		print("SLOTBOUND_WEB_EARLY_READY Archer Warrior front")
+		signalRect("SLOTBOUND_WEB_EARLY_READY", rect)
+		guided = "battle"
+	end
+end
+
+local earlySpear
+local sawGuidedBattle = false
+local function inputUpvalue(name)
+	for i = 1, 200 do
+		local key, value = debug.getupvalue(love.mousepressed, i)
+		if not key then break end
+		if key == name then return value end
+	end
+	error("input gate unavailable: " .. name)
+end
+
+local function signalHit(name, rect, hit)
+	local bestX, bestY, bestDistance
+	local cx, cy = rect.x + rect.w / 2, rect.y + rect.h / 2
+	for y = math.floor(rect.y), math.ceil(rect.y + rect.h) do
+		for x = math.floor(rect.x), math.ceil(rect.x + rect.w) do
+			if hit(x + 0.5, y + 0.5) then
+				local distance = (x + 0.5 - cx)^2 + (y + 0.5 - cy)^2
+				if not bestDistance or distance < bestDistance then
+					bestX, bestY, bestDistance = x + 0.5, y + 0.5, distance
+				end
+			end
+		end
+	end
+	if bestX then
+		signalPosition(name, bestX, bestY)
+		return true
+	end
+	return false
+end
+
+observeGuidedBattle = function(state, drawn)
+	if guided == "battle" and battlefield.mode == "battle" then
+		assert(battlefield.wave and battlefield.wave.id == 1, "wrong guided battle wave")
+		if (battlefield._waveTimeAcc or 0) > 0 then sawGuidedBattle = true end
+	elseif not drawn then return
+	elseif guided == "battle" and state.step == STEP_WAVE_REWARD and tutorial.canContinueFromWin() then
+		assert(sawGuidedBattle and battlefield.mode ~= "battle" and (battlefield._waveTimeAcc or 0) > 0,
+			"guided wave did not run and settle")
+		print("SLOTBOUND_WEB_GUIDED_VICTORY wave1")
+		guided = "reward_spin"
+	elseif guided == "reward_spin" and state.step == STEP_REWARD_SPIN and tutorial.canSpin()
+		and (state.stepT or 0) >= 0.99 and __slotCanStartBattleNow() then
+		print("SLOTBOUND_WEB_GUIDED_REWARD_SPIN")
+		guided = "more_spin"
+	elseif guided == "more_spin" and state.step == STEP_MORE_SPIN and tutorial.canSpin()
+		and (state.stepT or 0) >= 0.99 and __slotCanStartBattleNow() then
+		earlySpear = assert(battlefield.rosterUnits[state.spearRosterIndex], "guided Spearman missing")
+		assert(earlySpear.sym == "S" and earlySpear ~= earlyArcher and earlySpear ~= earlyWarrior,
+			"reward spin did not produce Spearman")
+		print("SLOTBOUND_WEB_GUIDED_MORE_SPIN Spearman")
+		guided = "nudge"
+	end
+end
+
+observeGuidedBattleDraw = function(state)
+	if step ~= "prompt" or not tutorial.isRunning() or (state.stepT or 0) < 0.99 then return end
+	if guided == "nudge" and state.step == STEP_NUDGE_ACTION and lastLayout and lastLayout.nudgeBtns then
+		local rect = lastLayout.nudgeBtns[2]
+		local hit = inputUpvalue("fn56")
+		if rect and signalHit("SLOTBOUND_WEB_GUIDED_NUDGE", rect, function(x, y) return hit(x, y, 2) end) then
+			guided = "nudge_win"
+		end
+	elseif guided == "nudge_win" and state.step == STEP_NUDGE_WIN and state.nudgePressed
+		and tutorial.canContinueFromWin() and not slot.spin.active
+		and slot.result and slot.result.checked and (not slot.result.winSeq or not slot.result.winSeq.active)
+		and state.extraWarriorRosterIndex then
+		assert(battlefield.rosterUnits[state.extraWarriorRosterIndex]
+			and battlefield.rosterUnits[state.extraWarriorRosterIndex].sym == "W", "nudge result missing Warrior")
+		print("SLOTBOUND_WEB_GUIDED_NUDGE_WIN Warrior")
+		guided = "absorb_button"
+	elseif guided == "absorb_button" and state.step == STEP_ABSORB_BUTTON and ui._tutorialFiremanRect
+		and (battlefield._absorbToggleCooldown or 0) <= 0 then
+		local spriteHit, backgroundHit = inputUpvalue("s34"), inputUpvalue("s35")
+		if signalHit("SLOTBOUND_WEB_GUIDED_ABSORB", ui._tutorialFiremanRect, function(x, y)
+			return spriteHit(x, y) or backgroundHit(x, y)
+		end) then
+			moveBaseline = mouseMoves
+			guided = "absorb_hover"
+		end
+	elseif guided == "absorb_hover" and state.step == STEP_ABSORB_BUTTON and mouseMoves > moveBaseline then
+		local x, y = toVirtual(love.mouse.getPosition())
+		if inputUpvalue("s34")(x, y) or inputUpvalue("s35")(x, y) then
+			print("SLOTBOUND_WEB_GUIDED_ABSORB_HOVER")
+			guided = "absorb_drag"
+		end
+	elseif guided == "absorb_drag" and state.step == STEP_ABSORB_DRAG and battlefield.absorbMode then
+		assert(battlefield.rosterUnits[state.archerRosterIndex] == earlyArcher
+			and battlefield.rosterUnits[state.warriorRosterIndex] == earlyWarrior
+			and battlefield.rosterUnits[state.spearRosterIndex] == earlySpear
+			and tutorial.isAllowedAbsorbPair(earlySpear, earlyArcher), "guided roster or absorb pair changed")
+		print("SLOTBOUND_WEB_GUIDED_ABSORB_DRAG Archer Warrior Spearman")
 		guided, frames = "observed", 0
 	end
 end
@@ -385,6 +485,7 @@ function love.update(dt)
 	elseif step == "prompt" and guided ~= "observed" then
 		local _, state = debug.getupvalue(tutorial.getStep, 1)
 		observeEarlyDrag(state)
+		observeGuidedBattle(state)
 	elseif step == "prompt" and guided == "observed" and frames >= 120 then
 		tutorial.stop()
 		startTraitInspection()
