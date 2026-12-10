@@ -18,6 +18,12 @@ local webMenu = require("src.web_menu_build")
 local pauseStage
 local pausedClock
 local observeEarlyDraw
+local mouseMoves, moveBaseline = 0, 0
+local originalMouseMoved = love.mousemoved
+function love.mousemoved(...)
+	mouseMoves = mouseMoves + 1
+	return originalMouseMoved(...)
+end
 
 local function signalPosition(signal, x, y)
 	print(("%s %.2f %.2f"):format(signal, x * (screenScaleX or screenScale) + screenOffsetX, y * (screenScaleY or screenScale) + screenOffsetY))
@@ -114,6 +120,43 @@ local function signalMove(name, unit, targetX, targetY)
 end
 
 local earlyArcher, earlyWarrior, archerX, archerY, warriorX, warriorY
+local earlyObserveFrames = 0
+
+local function observeEarlyDrag(state)
+	local name, stage = guided:match("^(archer)_(%a+)$")
+	if not name then name, stage = guided:match("^(warrior)_(%a+)$") end
+	if not name then return end
+	local unit = name == "archer" and earlyArcher or earlyWarrior
+	local candidate = tooltip.candidate and tooltip.candidate.ref
+	local mx, my = love.mouse.getPosition()
+	local vx, vy = toVirtual(mx, my)
+	local hit = tooltip:probeUnit(battlefield, vx, vy)
+	earlyObserveFrames = earlyObserveFrames + 1
+	if earlyObserveFrames % 60 == 0 then
+		print(("SLOTBOUND_WEB_DIAG %s %s mouse=%.1f,%.1f unit=%.1f,%.1f hit=%s candidate=%s drag=%s ref=%s step=%s moves=%d baseline=%d"):format(
+			name, stage, vx, vy, unit.x, unit.y, tostring(hit and hit.ref == unit),
+			tostring(candidate == unit), tostring(drag.active), tostring(drag.ref == unit), tostring(state.step),
+			mouseMoves, moveBaseline))
+	end
+	if stage == "hover" and mouseMoves > moveBaseline and candidate == unit and hit and hit.ref == unit then
+		print("SLOTBOUND_WEB_DRAG_HOVER " .. name)
+		guided = name .. "_press"
+	elseif stage == "press" and drag.active then
+		assert(drag.ref == unit and state.dragStartRef == unit, "wrong guided drag press: " .. name)
+		print("SLOTBOUND_WEB_DRAG_PRESS " .. name)
+		guided = name .. "_move"
+	elseif stage == "move" and drag.active and drag.ref == unit
+		and (math.abs(unit.x - state.dragStartX) >= 2 or math.abs(unit.y - state.dragStartY) >= 2) then
+		print("SLOTBOUND_WEB_DRAG_MOVE " .. name)
+		guided = name .. "_release"
+	elseif stage == "release" and not drag.active then
+		assert(name == "archer" and state.movedArcher or name == "warrior" and state.movedWarrior,
+			"guided drop not acknowledged: " .. name)
+		print("SLOTBOUND_WEB_DRAG_RELEASE " .. name)
+		guided = name == "archer" and "move2" or "ready"
+	end
+end
+
 local function assertReadyDrawn()
 	for i = 1, 10 do
 		local name, readyRect = debug.getupvalue(tutorial.hitTestBattleReady, i)
@@ -155,11 +198,13 @@ observeEarlyDraw = function(state)
 		local minX, maxX, minY, maxY = battlefield:getRosterClamp(lastLayout.right)
 		assert(maxX - minX > 80, "roster area too narrow")
 		signalMove("SLOTBOUND_WEB_EARLY_MOVE_ARCHER", earlyArcher, minX + 16, (minY + maxY) / 2)
-		guided = "move2"
+		moveBaseline = mouseMoves
+		guided = "archer_hover"
 	elseif guided == "move2" and state.step == STEP_POSITION and state.movedArcher then
 		local minX, maxX, minY, maxY = battlefield:getRosterClamp(lastLayout.right)
 		signalMove("SLOTBOUND_WEB_EARLY_MOVE_WARRIOR", earlyWarrior, maxX - 16, (minY + maxY) / 2)
-		guided = "ready"
+		moveBaseline = mouseMoves
+		guided = "warrior_hover"
 	elseif guided == "ready" and state.step == STEP_BATTLE_READY then
 		assertReadyDrawn()
 		assert(state.movedArcher and state.movedWarrior and earlyWarrior.x > earlyArcher.x + 4, "incorrect formation")
@@ -261,16 +306,25 @@ local function observeBattlePause()
 	elseif pauseStage == "open1" and state.active then
 		pausedClock = battlefield._waveTimeAcc
 		pauseStage, frames = "paused1", 0
-	elseif pauseStage == "paused1" and frames >= 40 and math.abs((state.y or 0) - (overlay.visibleY or 0)) < 2 then
-		assert(battlefield._waveTimeAcc == pausedClock, "battle advanced while paused")
-		print("SLOTBOUND_WEB_PAUSED_CLOCK " .. tostring(pausedClock))
-		signalRope("SLOTBOUND_WEB_CONTINUE", 1, overlay.playButtonDark, images.playButtonDarkData)
-		pauseStage = "resume1"
+	elseif pauseStage == "paused1" then
+		assert(state.active and battlefield._waveTimeAcc == pausedClock, "battle advanced or left pause during clock check")
+		if frames >= 40 then
+			print("SLOTBOUND_WEB_PAUSED_CLOCK " .. tostring(pausedClock) .. " updates=" .. frames)
+			pauseStage = "continue1"
+		end
+	elseif pauseStage == "continue1" then
+		assert(state.active and battlefield._waveTimeAcc == pausedClock, "battle advanced before Continue")
+		if math.abs((state.y or 0) - (overlay.visibleY or 0)) < 2 then
+			signalRope("SLOTBOUND_WEB_CONTINUE", 1, overlay.playButtonDark, images.playButtonDarkData)
+			pauseStage = "resume1"
+		end
 	elseif pauseStage == "resume1" and not state.active then
 		print("SLOTBOUND_WEB_RESUMED")
 		pauseStage = "advance"
-	elseif pauseStage == "advance" and battlefield._waveTimeAcc > pausedClock and signalPause() then
+	elseif pauseStage == "advance" and battlefield._waveTimeAcc > pausedClock then
 		print("SLOTBOUND_WEB_CLOCK_ADVANCED")
+		pauseStage = "reopen"
+	elseif pauseStage == "reopen" and signalPause() then
 		pauseStage = "open2"
 	elseif pauseStage == "open2" and state.active and math.abs((state.y or 0) - (overlay.visibleY or 0)) < 2 then
 		signalRope("SLOTBOUND_WEB_TO_MENU", 4, overlay.toMainMenuButtonDark, images.toMainMenuButtonDarkData)
@@ -328,6 +382,9 @@ function love.update(dt)
 		if promptDrawn then
 			step, frames = "prompt", 0
 		end
+	elseif step == "prompt" and guided ~= "observed" then
+		local _, state = debug.getupvalue(tutorial.getStep, 1)
+		observeEarlyDrag(state)
 	elseif step == "prompt" and guided == "observed" and frames >= 120 then
 		tutorial.stop()
 		startTraitInspection()

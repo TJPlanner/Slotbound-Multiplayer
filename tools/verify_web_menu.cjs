@@ -58,18 +58,25 @@ async function guidedEntry(page, canvas, signal, url) {
   return prompt;
 }
 
-async function dragGuided(page, canvas, message) {
+async function dragGuided(page, canvas, signal, message, name) {
   const [, fx, fy, tx, ty] = message.split(" ").map(Number);
   const from = await canvasPosition(canvas, `position ${fx} ${fy}`);
   const to = await canvasPosition(canvas, `position ${tx} ${ty}`);
   const box = await canvas.boundingBox();
   assert.ok(box, "canvas is not visible");
-  await page.mouse.move(box.x + from.x, box.y + from.y);
-  await page.waitForTimeout(300);
-  await page.mouse.down();
-  await page.mouse.move(box.x + to.x, box.y + to.y, { steps: 20 });
-  await page.waitForTimeout(300);
-  await page.mouse.up();
+  async function acknowledge(stage, action) {
+    const observed = signal(`SLOTBOUND_WEB_DRAG_${stage} ${name}`, 60000);
+    await action();
+    await observed;
+  }
+  await acknowledge("HOVER", async () => {
+    // Chromium can suppress a move to the current coordinate.
+    await page.mouse.move(box.x + 10, box.y + 10);
+    await page.mouse.move(box.x + from.x, box.y + from.y);
+  });
+  await acknowledge("PRESS", () => page.mouse.down());
+  await acknowledge("MOVE", () => page.mouse.move(box.x + to.x, box.y + to.y, { steps: 20 }));
+  await acknowledge("RELEASE", () => page.mouse.up());
 }
 
 async function guidedEarly(page, canvas, signal, prompt) {
@@ -89,10 +96,10 @@ async function guidedEarly(page, canvas, signal, prompt) {
   await canvas.click({ position: { x: 10, y: 10 } });
   const move1 = signal("SLOTBOUND_WEB_EARLY_MOVE_ARCHER ", 30000);
   await canvas.hover({ position: await canvasPosition(canvas, await hover) });
-  const move2 = signal("SLOTBOUND_WEB_EARLY_MOVE_WARRIOR ", 30000);
-  await dragGuided(page, canvas, await move1);
-  const ready = signal("SLOTBOUND_WEB_EARLY_READY ", 30000);
-  await dragGuided(page, canvas, await move2);
+  const move2 = signal("SLOTBOUND_WEB_EARLY_MOVE_WARRIOR ", 90000);
+  await dragGuided(page, canvas, signal, await move1, "archer");
+  const ready = signal("SLOTBOUND_WEB_EARLY_READY ", 90000);
+  await dragGuided(page, canvas, signal, await move2, "warrior");
   assert.equal(await ready, "SLOTBOUND_WEB_EARLY_READY Archer Warrior front");
 }
 
@@ -141,14 +148,14 @@ async function click(canvas, message, hover = false) {
 }
 
 async function pauseAndReturn(page, canvas, signal, pause) {
-  const clock = signal("SLOTBOUND_WEB_PAUSED_CLOCK ");
-  const continued = signal("SLOTBOUND_WEB_CONTINUE ", 30000);
+  const clock = signal("SLOTBOUND_WEB_PAUSED_CLOCK ", 60000);
+  const continued = signal("SLOTBOUND_WEB_CONTINUE ", 90000);
   await click(canvas, pause);
-  await clock;
+  assert.match(await clock, /^SLOTBOUND_WEB_PAUSED_CLOCK \S+ updates=(?:[4-9]\d|\d{3,})$/);
   const continueButton = await continued;
-  const resumed = signal("SLOTBOUND_WEB_RESUMED");
-  const advanced = signal("SLOTBOUND_WEB_CLOCK_ADVANCED");
-  const nextPause = signal("SLOTBOUND_WEB_PAUSE_BUTTON ");
+  const resumed = signal("SLOTBOUND_WEB_RESUMED", 60000);
+  const advanced = signal("SLOTBOUND_WEB_CLOCK_ADVANCED", 60000);
+  const nextPause = signal("SLOTBOUND_WEB_PAUSE_BUTTON ", 90000);
   await click(canvas, continueButton, true);
   await resumed;
   await advanced;
@@ -184,7 +191,7 @@ async function pauseAndReturn(page, canvas, signal, pause) {
 const scenario = soloSmoke
   ? "Slotbound enters the tutorial, inspects traits, pauses a wave and returns to an interactive menu"
   : "Slotbound opens and closes its actual settings menu in a cross-origin iframe";
-test(scenario, { timeout: soloSmoke ? 420000 : 65000 }, async (t) => {
+test(scenario, { timeout: soloSmoke ? 600000 : 65000 }, async (t) => {
   const server = createServer(serve);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -195,23 +202,34 @@ test(scenario, { timeout: soloSmoke ? 420000 : 65000 }, async (t) => {
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
   const errors = [];
+  const observations = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("response", (response) => {
     if (!response.ok()) errors.push(`${response.status()} ${response.url()}`);
   });
   page.on("console", (message) => {
     if (process.env.SLOTBOUND_WEB_DEBUG) t.diagnostic(message.text());
+    if (message.text().startsWith("SLOTBOUND_WEB_")) {
+      observations.push(message.text());
+      if (observations.length > 12) observations.shift();
+    }
     if (message.type() === "error" || message.text().startsWith("SLOTBOUND_WEB_ERROR")) {
       errors.push(message.text());
     }
   });
-  const signal = (prefix, timeout = 10000) => page.waitForEvent("console", {
-    predicate: (message) => message.text().startsWith(prefix) || message.text().startsWith("SLOTBOUND_WEB_ERROR"),
-    timeout,
-  }).then((message) => {
-    assert.ok(message.text().startsWith(prefix), message.text());
-    return message.text();
-  });
+  const signal = (prefix, timeout = 10000) => {
+    const pending = page.waitForEvent("console", {
+      predicate: (message) => message.text().startsWith(prefix) || message.text().startsWith("SLOTBOUND_WEB_ERROR"),
+      timeout,
+    }).catch((error) => {
+      throw new Error(`waiting for ${prefix}: ${error.message}; recent observations: ${observations.join(" | ")}`);
+    }).then((message) => {
+      assert.ok(message.text().startsWith(prefix), message.text());
+      return message.text();
+    });
+    pending.catch(() => {}); // Parallel signals may reject before their turn to be awaited.
+    return pending;
+  };
   const canvas = page.frameLocator("iframe").locator("#canvas");
   if (soloSmoke) {
     const prompt = await guidedEntry(page, canvas, signal, `http://127.0.0.1:${server.address().port}`);
