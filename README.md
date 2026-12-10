@@ -76,9 +76,10 @@ hover the glowing trait icon until the tutorial advances.
 The smoke uses Chromium pointer input through Play, Campaign, Stage 1 and
 difficulty selection to reach the drawn tutorial Start/Skip prompt in a fresh
 Nudge run. It does not automate the full tutorial. Afterwards a separate
-post-absorb fixture uses real pointer input to pin the Archer panel and hover
-the trait, then seeds another Stage 1 run and uses the Lua input handlers to
-settle the first wave. Its test hook is not in either normal artifact.
+guided absorb fixture seeds an Archer and Spearman at the drag step, then uses
+real pointer input to drag and confirm the absorb, pin the Archer panel and
+hover the trait. It then seeds another Stage 1 run and uses the Lua input
+handlers to settle the first wave. Its test hook is not in either normal artifact.
 
 ## 仓库目录结构
 

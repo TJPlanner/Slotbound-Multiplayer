@@ -58,7 +58,25 @@ async function guidedEntry(page, canvas, signal, url) {
   assert.equal(prompt, "SLOTBOUND_WEB_GUIDED_PROMPT 1 1 nudge start skip");
 }
 
-async function traitAndWaveFixture(canvas, signal) {
+async function traitAndWaveFixture(page, canvas, signal) {
+  const drag = await signal("SLOTBOUND_WEB_ABSORB_DRAG ", 90000);
+  const [, vx, vy, ax, ay] = drag.split(" ").map(Number);
+  const from = await canvasPosition(canvas, `position ${vx} ${vy}`);
+  const to = await canvasPosition(canvas, `position ${ax} ${ay}`);
+  const box = await canvas.boundingBox();
+  assert.ok(box, "canvas is not visible");
+  await page.mouse.move(box.x + from.x, box.y + from.y);
+  await page.waitForTimeout(300);
+  await page.mouse.down();
+  await page.mouse.move(box.x + to.x, box.y + to.y, { steps: 20 });
+  await page.waitForTimeout(300);
+  const modal = signal("SLOTBOUND_WEB_ABSORB_CONFIRM ", 30000);
+  await page.mouse.up();
+  const confirm = await modal;
+  await Promise.all([
+    signal("SLOTBOUND_WEB_ABSORB_INSPECT", 30000),
+    canvasPosition(canvas, confirm).then((position) => canvas.click({ position })),
+  ]);
   const archer = await signal("SLOTBOUND_WEB_TRAIT_ARCHER ", 90000);
   const position = await canvasPosition(canvas, archer);
   const [icon] = await Promise.all([
@@ -77,7 +95,7 @@ async function traitAndWaveFixture(canvas, signal) {
 }
 
 const scenario = soloSmoke
-  ? "Slotbound enters the tutorial through the menu, inspects traits, and settles a local wave in a cross-origin iframe"
+  ? "Slotbound enters the tutorial, drags and absorbs a guided victim, inspects traits, and settles a local wave in a cross-origin iframe"
   : "Slotbound opens and closes its actual settings menu in a cross-origin iframe";
 test(scenario, { timeout: soloSmoke ? 240000 : 65000 }, async (t) => {
   const server = createServer(serve);
@@ -111,8 +129,8 @@ test(scenario, { timeout: soloSmoke ? 240000 : 65000 }, async (t) => {
   if (soloSmoke) {
     await guidedEntry(page, canvas, signal, `http://127.0.0.1:${server.address().port}`);
     t.diagnostic("Guided Stage 1 Nudge entry reached the drawn Start/Skip prompt");
-    const result = await traitAndWaveFixture(canvas, signal);
-    t.diagnostic(`Post-absorb trait fixture completed; separate first wave: ${result}`);
+    const result = await traitAndWaveFixture(page, canvas, signal);
+    t.diagnostic(`Guided absorb and trait fixture completed; separate first wave: ${result}`);
     assert.deepEqual(errors, []);
     return;
   }

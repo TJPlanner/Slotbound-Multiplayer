@@ -6,12 +6,14 @@ local waveOutcome
 local tutorial = require("src.ui.tutorial")
 local imprint = require("src.ui.imprint")
 local archer
+local victim
 local archerPinned
 local menu = require("src.ui.mainmenu")
 local mode = require("src.ui.flow").mode_select
 local guided = "play"
 local guidedFrames = 0
 local promptDrawn = false
+local modalSignaled = false
 
 local function signalPosition(signal, x, y)
 	print(("%s %.2f %.2f"):format(signal, x * (screenScaleX or screenScale) + screenOffsetX, y * (screenScaleY or screenScale) + screenOffsetY))
@@ -32,6 +34,18 @@ function tutorial.draw(...)
 		print("SLOTBOUND_WEB_GUIDED_PROMPT 1 1 nudge start skip")
 		promptDrawn = true
 		guided = "observed"
+	end
+	if step == "drag" and tutorial.isAbsorbModalStep() and not modalSignaled
+		and battlefield.imprintModal and battlefield.imprintModal.active then
+		assert(battlefield.imprintModal.absorber == archer and battlefield.imprintModal.victim == victim,
+			"wrong absorb pair")
+		for _, rect in ipairs((imprint._modalHit or {}).buttons or {}) do
+			if rect.kind == "insert" then
+				signalRect("SLOTBOUND_WEB_ABSORB_CONFIRM", rect)
+				modalSignaled = true
+				break
+			end
+		end
 	end
 end
 
@@ -63,13 +77,13 @@ local function observeGuided()
 	assert(guidedFrames < 3600 or promptDrawn, "guided entry stalled at " .. guided)
 end
 
-local function signalArcherPosition()
+local function hitPosition(unit)
 	local xHit, yHit, distance
-	local _, centerX, centerY = battlefield:rosterSpriteHit(archer, "A", archer.x, archer.y)
-	for y = archer.y - 32, archer.y + 32, 2 do
-		for x = archer.x - 32, archer.x + 32, 2 do
+	local _, centerX, centerY = battlefield:rosterSpriteHit(unit, unit.sym, unit.x, unit.y)
+	for y = unit.y - 32, unit.y + 32, 2 do
+		for x = unit.x - 32, unit.x + 32, 2 do
 			local candidate = tooltip:probeUnit(battlefield, x, y)
-			if candidate and candidate.ref == archer then
+			if candidate and candidate.ref == unit then
 				local d = (x - centerX)^2 + (y - centerY)^2
 				if not distance or d < distance then
 					xHit, yHit, distance = x, y, d
@@ -77,8 +91,8 @@ local function signalArcherPosition()
 			end
 		end
 	end
-	assert(xHit, "no hittable Archer sprite")
-	signalPosition("SLOTBOUND_WEB_TRAIT_ARCHER", xHit, yHit)
+	assert(xHit, "no hittable " .. unit.sym .. " sprite")
+	return xHit, yHit
 end
 
 local function startTraitInspection()
@@ -87,15 +101,26 @@ local function startTraitInspection()
 	ui.menuSettings.tutorialEnabled = false
 	beginRunFromMenuSelection(1, 1, false, "nudge", false)
 	battlefield:spawn("A", 1, { grade = "normal" })
+	battlefield:spawn("S", 1, { grade = "normal" })
 	step, frames = "intro", 0
 end
 
-local function finishAbsorb()
+local function startAbsorbFixture()
 	archer = assert(battlefield.rosterUnits[1], "missing tutorial Archer")
+	victim = assert(battlefield.rosterUnits[2], "missing tutorial Spearman")
 	local _, state = debug.getupvalue(tutorial.getStep, 1)
-	state.running, state.step, state.archerRosterIndex = true, STEP_ABSORB_MODAL, 1
-	assert(tutorial.onAbsorbCompleted(nil, { absorber = archer }), "trait inspection did not start")
-	step, frames = "inspect", 0
+	state.running, state.step = true, STEP_ABSORB_DRAG
+	state.archerRosterIndex, state.spearRosterIndex = 1, 2
+	state.archerRef, state.stepT, state.stepElapsed = archer, 1, 0
+	battlefield.absorbMode = true
+	assert(tutorial.isAllowedAbsorbPair(victim, archer), "invalid guided pair")
+	local vx, vy = hitPosition(victim)
+	local ax, ay = hitPosition(archer)
+	local sx, sy = screenScaleX or screenScale, screenScaleY or screenScale
+	print(("SLOTBOUND_WEB_ABSORB_DRAG %.2f %.2f %.2f %.2f"):format(
+		vx * sx + screenOffsetX, vy * sy + screenOffsetY,
+		ax * sx + screenOffsetX, ay * sy + screenOffsetY))
+	step, frames = "drag", 0
 end
 
 local function startRun()
@@ -131,11 +156,19 @@ function love.update(dt)
 	elseif step == "prompt" and frames == 120 then
 		tutorial.stop()
 		startTraitInspection()
-	elseif step == "intro" and battlefield.rosterUnits[1] and __slotCanStartBattleNow() then
-		finishAbsorb()
+	elseif step == "intro" and battlefield.rosterUnits[2] and __slotCanStartBattleNow() then
+		startAbsorbFixture()
+	elseif step == "drag" and tutorial.isImprintInspectStep() then
+		assert(modalSignaled, "inspect reached without drawn Absorb button")
+		assert(battlefield.rosterUnits[1] == archer and #battlefield.rosterUnits == 1
+			and battlefield.rosterSymbols[1] == "A", "guided victim was not consumed")
+		assert(archer.imprints and next(archer.imprints), "Archer did not receive an imprint")
+		print("SLOTBOUND_WEB_ABSORB_INSPECT")
+		step, frames = "inspect", 0
 	elseif step == "inspect" then
 		if frames == 30 then
-			signalArcherPosition()
+			local x, y = hitPosition(archer)
+			signalPosition("SLOTBOUND_WEB_TRAIT_ARCHER", x, y)
 		elseif not archerPinned and tooltip.locked and tooltip.target and tooltip.target.ref == archer then
 			archerPinned = true
 			print("SLOTBOUND_WEB_TRAIT_ARCHER_PINNED")
