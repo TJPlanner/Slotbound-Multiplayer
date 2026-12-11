@@ -10,7 +10,8 @@ const { gzipSync, gunzipSync } = require("node:zlib");
 const { chromium } = require("playwright");
 
 const soloSmoke = process.env.SLOTBOUND_WEB_SOLO_SMOKE === "1";
-const output = soloSmoke ? "web-solo-smoke" : "web-menu";
+const startupSmoke = process.env.SLOTBOUND_WEB_PAS_STARTUP_SMOKE === "1";
+const output = startupSmoke ? "web-solo-pas-startup-smoke" : soloSmoke ? "web-solo-smoke" : "web-menu";
 const assets = {
   "/index.html": "text/html",
   "/game.js": "text/javascript",
@@ -34,8 +35,9 @@ function serve(request, response, directory = output) {
     response.end(`<link rel="icon" href="data:,"><iframe title="Slotbound" width="1360" height="900" sandbox="allow-scripts allow-same-origin" src="http://localhost:${port}/index.html"></iframe>`);
     return;
   }
-  const type = assets[request.url] || (soloSmoke && /^\/stage-music\/stage[1-6]-[a-f0-9]{64}\.mp3$/.test(request.url) ? "audio/mpeg" : null)
-    || (soloSmoke && request.url === "/web_stage_music.js" ? "text/javascript" : null);
+  const type = assets[request.url] || ((soloSmoke || startupSmoke) && /^\/stage-music\/stage[1-6]-[a-f0-9]{64}\.mp3$/.test(request.url) ? "audio/mpeg" : null)
+    || ((soloSmoke || startupSmoke) && request.url === "/web_stage_music.js" ? "text/javascript" : null)
+    || (startupSmoke && request.url === "/web_pas_startup_smoke.js" ? "text/javascript" : null);
   if (!type) {
     response.writeHead(404).end();
     return;
@@ -243,6 +245,82 @@ async function pauseAndReturn(page, canvas, signal, pause) {
 const scenario = soloSmoke
   ? "Slotbound enters the tutorial, inspects traits, pauses a wave and returns to an interactive menu"
   : "Slotbound opens and closes its actual settings menu in a cross-origin iframe";
+
+if (startupSmoke) test("browser native startup restore", { timeout: 300000 }, async (t) => {
+  const server = createServer((request, response) => serve(request, response));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  // This is the native serializer's Lua table syntax, not JSON.
+  const native = 'return {["unlockedStages"]={[2]=true,},["runSaves"]={[2]={["version"]=1,["stage"]=2,["difficulty"]=1,["wave"]=3,["state"]={},},},}';
+  const cases = [
+    { name: "empty", input: { status: "empty" }, loaded: "unlock=false slot=false wave=0" },
+    { name: "present", input: { status: "present", bytes: [...Buffer.from(native)] }, loaded: "unlock=true slot=true wave=3" },
+    { name: "invalid", input: { status: "present", bytes: [...Buffer.from("not a save")] }, error: "Browser startup save is invalid." },
+    { name: "missing", error: "Browser startup save handoff is missing or invalid." },
+    { name: "malformed", input: { status: "unknown" }, error: "Browser startup save handoff is missing or invalid." },
+    { name: "unreadable", input: { status: "empty", dataDirectory: true }, error: "Browser startup save handoff is missing or invalid." },
+    { name: "failed-read", input: { status: "empty", bytes: [1], failRead: true }, error: "Browser startup save handoff is missing or invalid." },
+    { name: "failed-handoff", input: { status: "empty", failHandoff: true }, error: "Browser startup save handoff is missing or invalid." },
+  ];
+  for (const item of cases) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+    await page.addInitScript((input) => { window.slotboundStartupSmoke = input; }, item.input);
+    const observations = [];
+    const signals = [];
+    page.on("console", (message) => {
+      const text = message.text();
+      observations.push(text);
+      const signal = /^(SLOTBOUND_(?:PAS_STARTUP|WEB)_[A-Z_]+)/.exec(text);
+      if (signal) signals.push(signal[1]);
+    });
+    const phase = async (label, action, timeout = 30000) => {
+      let timer;
+      try {
+        return await Promise.race([
+          action(),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`${item.name}: ${label} timed out; signals=${signals.join(",")}`)), timeout);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    t.diagnostic(`${item.name}: starting`);
+    const result = page.waitForEvent("console", {
+      predicate: (message) => message.text().startsWith("SLOTBOUND_WEB_ERROR ")
+        || message.text().startsWith("SLOTBOUND_WEB_MENU_READY "),
+      timeout: 90000,
+    });
+    result.catch(() => {});
+    await phase("navigation", () => page.goto(`http://127.0.0.1:${server.address().port}`), 45000);
+    const message = (await phase("startup signal", () => result, 95000)).text();
+    const frame = page.frames().find((candidate) => candidate.url().includes("/index.html"));
+    assert.ok(frame, item.name);
+    if (item.error) {
+      assert.ok(message.includes(item.error), `${item.name}: ${message}`);
+      await page.waitForTimeout(500);
+      assert.ok(!observations.some((line) => line.startsWith("SLOTBOUND_WEB_MENU_READY ")), item.name);
+      assert.ok(!signals.includes("SLOTBOUND_PAS_STARTUP_ACCEPTED"), item.name);
+    } else {
+      assert.ok(message.startsWith("SLOTBOUND_WEB_MENU_READY "), `${item.name}: ${message}`);
+      assert.equal(await phase("isolation check", () => frame.evaluate(() => crossOriginIsolated)), false);
+      assert.ok(observations.includes(`SLOTBOUND_PAS_STARTUP_ACCEPTED ${item.name}`), item.name);
+      assert.ok(observations.includes(`SLOTBOUND_PAS_STARTUP_LOADED ${item.loaded}`), item.name);
+      assert.equal(await phase("acceptance check", () => frame.evaluate(() => window.slotboundStartupAccepted)), true);
+      const settings = page.waitForEvent("console", {
+        predicate: (entry) => entry.text().startsWith("SLOTBOUND_WEB_SETTINGS_OPEN"), timeout: 30000,
+      });
+      settings.catch(() => {});
+      await phase("settings click", () => click(page.frameLocator("iframe").locator("#canvas"), message), 35000);
+      await phase("settings signal", () => settings, 35000);
+    }
+    await phase("cleanup", () => page.close(), 15000);
+    t.diagnostic(`${item.name}: completed; signals=${signals.join(",")}`);
+  }
+});
 
 function canonicalJson(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);

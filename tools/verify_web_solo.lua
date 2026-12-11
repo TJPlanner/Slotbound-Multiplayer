@@ -1,3 +1,14 @@
+if love.filesystem.getInfo("web-pas-startup-smoke.flag", "file") then
+	local read = love.filesystem.read
+	function love.filesystem.read(path, ...)
+		local marker = "slotbound-pas-startup/fail-read"
+		if path == "slotbound-pas-startup/data" and love.filesystem.getInfo(marker, "file") then
+			love.filesystem.remove(marker)
+			return nil, "injected test read failure"
+		end
+		return read(path, ...)
+	end
+end
 local originalUpdate = love.update
 local step = "menu"
 local frames = 0
@@ -30,6 +41,7 @@ local guidedFrames = 0
 local promptDrawn = false
 local modalSignaled = false
 local webMenu = require("src.web_menu_build")
+local startupReported = false
 local pauseStage
 local pausedClock
 local observeEarlyDraw
@@ -729,6 +741,13 @@ end
 function love.update(dt)
 	originalUpdate((step == "menu" or step == "prompt") and dt or step == "intro" and 1 / 10
 		or (step == "battle" and pauseStage ~= "settle" and not ui.pauseOverlayState.active and 1 / 200 or 1 / 20))
+	if webMenu.startupSmoke and not startupReported then
+		local unlocked = (menu.stageSelect.unlockedStages or {})[2] == true
+		local slot = RunSaveSlots[2]
+		print(("SLOTBOUND_PAS_STARTUP_LOADED unlock=%s slot=%s wave=%s"):format(
+			tostring(unlocked), tostring(slot ~= nil), tostring(slot and slot.wave or 0)))
+		startupReported = true
+	end
 	frames = frames + 1
 	if checkpointMode and step == "battle" and battlefield.mode == "battle" and not checkpointSave then
 		captureCheckpoint()

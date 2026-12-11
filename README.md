@@ -104,6 +104,22 @@ For the focused native checkpoint tracer:
 SLOTBOUND_WEB_SOLO_SMOKE=1 node --test --test-name-pattern='native checkpoint round trip' tools/verify_web_menu.cjs
 ```
 
+For the separate native startup handoff tracer:
+
+```sh
+python3 tools/build_web_menu.py --solo-pas-startup-smoke
+SLOTBOUND_WEB_PAS_STARTUP_SMOKE=1 node --test --test-name-pattern='browser native startup restore' tools/verify_web_menu.cjs
+node --test tools/test_web_pas_storage.mjs
+```
+
+This test-only artifact supplies empty, valid, invalid, missing and malformed
+startup responses, including failed handoff and read, through an ephemeral filesystem handoff. Lua consumes the
+handoff once using the native parser and normal startup consumer; acceptance
+is signaled separately. The test verifies an interactive cross-origin menu and
+loaded unlock and run slot, or a startup error without menu readiness. No saves
+are written. Connecting RuntimeClient, gating writes on acceptance, ordering
+writes and testing actual Shell persistence remain future work.
+
 In the test-only bundle, a seeded Stage 1 run captures the original full save
 while wave 1 is in battle, verifies it selected the pre-battle checkpoint,
 parses the native Lua text safely and restores that checkpoint after victory.

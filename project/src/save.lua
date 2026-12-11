@@ -898,7 +898,48 @@ function M.save(a1)
 	return false
 end
 
+local startupConsumed = false
+local function loadWebStartup()
+	if startupConsumed then error("Browser startup save was already consumed.", 0) end
+	startupConsumed = true
+	local fs = love.filesystem
+	local directory = "slotbound-pas-startup"
+	if fs.getInfo(directory) or not fs.createDirectory(directory) then
+		error("Browser startup save handoff is missing or invalid.", 0)
+	end
+	print("SLOTBOUND_PAS_STARTUP_REQUEST " .. fs.getSaveDirectory() .. "/" .. directory)
+	local statusPath, dataPath = directory .. "/status", directory .. "/data"
+	local failed = false
+	local function consume(path, limit)
+		local info = fs.getInfo(path)
+		if not info then return nil end
+		local ok, value = false, nil
+		if info.type == "file" then ok, value = pcall(fs.read, path, limit) end
+		if not ok or type(value) ~= "string" then failed = true end
+		if not fs.remove(path) then failed = true end
+		return ok and value or nil
+	end
+	local status = consume(statusPath, 32)
+	local bytes = consume(dataPath, s7 + 1)
+	if not fs.remove(directory) then failed = true end
+	if failed then error("Browser startup save handoff is missing or invalid.", 0) end
+	if status == "empty" and bytes == nil then
+		print("SLOTBOUND_PAS_STARTUP_ACCEPTED empty")
+		return nil
+	end
+	if status ~= "present" or type(bytes) ~= "string" or #bytes > s7 then
+		error("Browser startup save handoff is missing or invalid.", 0)
+	end
+	local save = fn17(bytes)
+	if not save then error("Browser startup save is invalid.", 0) end
+	print("SLOTBOUND_PAS_STARTUP_ACCEPTED present")
+	return save
+end
+
 function M.load()
+	if webMenu.startupSmoke then
+		return loadWebStartup()
+	end
 	if webMenu.enabled then
 		return nil
 	end
