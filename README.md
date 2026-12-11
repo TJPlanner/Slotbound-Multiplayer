@@ -112,13 +112,29 @@ SLOTBOUND_WEB_PAS_STARTUP_SMOKE=1 node --test --test-name-pattern='browser nativ
 node --test tools/test_web_pas_storage.mjs
 ```
 
+The separate read-only RuntimeClient startup artifact is built and checked with:
+
+```sh
+python3 tools/build_web_menu.py --solo-pas-runtime
+SLOTBOUND_WEB_PAS_RUNTIME=1 node --test --test-name-pattern='RuntimeClient PAS startup' tools/verify_web_menu.cjs
+node --test tools/test_web_pas_storage.mjs
+```
+
+For offline reproducibility, pass `--runtime-tarball` for love.js and
+`--sdk-tarball` for the pinned game-sdk 0.13.0 archive. This artifact reads
+and restores the auto slot before reporting ready; writes remain disabled.
+Rejected native startup ends before menu initialization and offers reload and
+retry. The browser test retries malformed data with a valid second read.
+Deployment, live PAS, write synchronization, Private Preview and mobile remain
+unverified. Normal menu, solo and startup-smoke builds do not load the SDK.
+
 This test-only artifact supplies empty, valid, invalid, missing and malformed
 startup responses, including failed handoff and read, through an ephemeral filesystem handoff. Lua consumes the
 handoff once using the native parser and normal startup consumer; acceptance
 is signaled separately. The test verifies an interactive cross-origin menu and
 loaded unlock and run slot, or a startup error without menu readiness. No saves
-are written. Connecting RuntimeClient, gating writes on acceptance, ordering
-writes and testing actual Shell persistence remain future work.
+are written. Gating and ordering future writes and testing actual Shell
+persistence remain future work.
 
 In the test-only bundle, a seeded Stage 1 run captures the original full save
 while wave 1 is in battle, verifies it selected the pre-battle checkpoint,

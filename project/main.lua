@@ -5,6 +5,18 @@ end
 local devConfig = require("src.dev_config")
 local webMenu = require("src.web_menu_build")
 
+local startupRejected = false
+if webMenu.startupRuntime then
+	-- LÖVE's default run calls love.load before returning its frame loop.
+	-- End only a rejected PAS startup at that boundary, without the error loop.
+	local run = love.run
+	function love.run()
+		local frame = run()
+		if startupRejected then return function() return 0 end end
+		return frame
+	end
+end
+
 devConfig.initWindowsUnicodePaths()
 
 local loaded = package.loaded
@@ -7864,6 +7876,18 @@ function triggerLineHitFX(a1, a2)
 end
 
 function love.load(a1)
+	local Save
+	local startupSave
+	if webMenu.startupRuntime then
+		Save = require("src.save")
+		local accepted
+		startupSave, accepted = Save.load()
+		if accepted == false then
+			startupRejected = true
+			print("SLOTBOUND_PAS_STARTUP_REJECTED")
+			return
+		end
+	end
 	pcall(function()
 		require("src.ui.widgets").shader_warmup.begin()
 	end)
@@ -7907,8 +7931,9 @@ function love.load(a1)
 		Mainmenu.setUI(ui)
 	end
 
-	local Save = require("src.save")
-	local v1 = Save.reviewPrepare(Save.load())
+	Save = Save or require("src.save")
+	if not webMenu.startupRuntime then startupSave = Save.load() end
+	local v1 = Save.reviewPrepare(startupSave)
 
 	RunSaveSlots = RunSave.normalizeSlots(v1 and v1.runSaves or {})
 

@@ -18,6 +18,8 @@ RUNTIME_SHA512 = (
     "NLMD2GpIHOCsflgulr18p4+Crizfixgo5ZMbJmDrqVuR7jdketbUDL7X+"
     "LCR2o2uMkVU8ZwXnRwT86S7A75yhA=="
 )
+SDK_URL = "https://registry.npmjs.org/@randseed/game-sdk/-/game-sdk-0.13.0.tgz"
+SDK_SHA512 = "26T7hdu35E4iJcks8oHVCYOI7qffkO/bt6/9a0FYntLlBoZdyGbpkM9o27nFvrIUM5W54pvuAiiSvH3Hn7kxtw=="
 DIST = ROOT / "dist" / "web-menu"
 STAGES = [f"src/audio/soundtrack/stage{i}.mp3" for i in range(1, 7)]
 
@@ -33,7 +35,18 @@ def read_runtime(tarball):
     return package
 
 
-def build_game(solo, smoke, startup_smoke=False):
+def read_sdk(tarball):
+    if tarball:
+        package = tarball.read_bytes()
+    else:
+        with urlopen(SDK_URL, timeout=30) as response:
+            package = response.read()
+    if base64.b64encode(hashlib.sha512(package).digest()).decode() != SDK_SHA512:
+        raise ValueError("game-sdk 0.13.0 package integrity check failed")
+    return package
+
+
+def build_game(solo, smoke, startup_smoke=False, startup_runtime=False):
     project = ROOT / "project"
     archive = io.BytesIO()
     with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=1) as game:
@@ -48,16 +61,18 @@ def build_game(solo, smoke, startup_smoke=False):
             if path.is_file() and path.name not in {"web-menu.flag", "web-solo.flag"} and path.suffix not in {".dll", ".exe", ".log"}:
                 if path.suffix == ".lua":
                     text = path.read_bytes().decode("utf-8")
-                    if smoke and relative.as_posix() == "main.lua":
+                    if (smoke or startup_runtime) and relative.as_posix() == "main.lua":
                         text += '\nassert(love.filesystem.load("web-solo-smoke.lua"))()\n'
                     game.writestr(relative.as_posix(), normalize_table_keys(text, relative))
                 else:
                     game.write(path, relative.as_posix())
         game.writestr("web-solo.flag" if solo else "web-menu.flag", "browser-preview\n")
-        if smoke:
+        if smoke or startup_runtime:
             game.write(ROOT / "tools" / "verify_web_solo.lua", "web-solo-smoke.lua")
         if startup_smoke:
             game.writestr("web-pas-startup-smoke.flag", "test-only\n")
+        if startup_runtime:
+            game.writestr("web-pas-runtime.flag", "read-only\n")
     return archive.getvalue()
 
 
@@ -74,8 +89,8 @@ def render(template, values):
     return template
 
 
-def build_preview(package, game, solo, smoke, startup_smoke=False):
-    output = DIST.with_name("web-solo-pas-startup-smoke" if startup_smoke else
+def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None):
+    output = DIST.with_name("web-solo-pas-runtime" if sdk else "web-solo-pas-startup-smoke" if startup_smoke else
                             "web-solo-smoke" if smoke else "web-solo") if solo else DIST
     title = "Slotbound - Solo Preview" if solo else "Slotbound - Menu Preview"
     notice = "Local solo preview. Saves are disabled." if solo else "Menu preview only. Gameplay is disabled."
@@ -101,6 +116,12 @@ def build_preview(package, game, solo, smoke, startup_smoke=False):
         if startup_smoke:
             html = html.replace('<script src="web_stage_music.js"></script>',
                 '<script src="web_stage_music.js"></script>\n    <script src="web_pas_startup_smoke.js"></script>')
+        if sdk:
+            html = render(html, {
+                '<script type="text/javascript" src="game.js"></script>':
+                    '<script type="module" src="web_pas_runtime_startup.mjs"></script>',
+                '<script async type="text/javascript" src="love.js" onload="applicationLoad(this)"></script>': "",
+            })
         loader = render(runtime_file(runtime, "src/game.js").decode(), {
             "{{{create_file_paths}}}": "",
             "{{{metadata}}}": json.dumps(metadata),
@@ -118,8 +139,23 @@ def build_preview(package, game, solo, smoke, startup_smoke=False):
             emit_stage_music(output)
         if startup_smoke:
             (output / "web_pas_startup_smoke.js").write_text(STARTUP_SMOKE_JS, encoding="utf-8")
+        if sdk:
+            emit_sdk(output, sdk)
     total = sum(path.stat().st_size for path in output.rglob("*") if path.is_file())
     print(f"Built {output}: startup game data {len(game):,} bytes; published total {total:,} bytes")
+
+
+def emit_sdk(output, package):
+    sdk_dir = output / "sdk"
+    sdk_dir.mkdir(exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as archive:
+        for member in archive.getmembers():
+            path = Path(member.name)
+            if member.isfile() and path.parent.as_posix() == "package/dist" and path.suffix == ".js":
+                (sdk_dir / path.name).write_bytes(archive.extractfile(member).read())
+        (sdk_dir / "LICENSE").write_bytes(runtime_file(archive, "LICENSE"))
+    for name in ("web_pas_runtime_startup.mjs", "web_pas_storage.mjs", "web_pas_codec.mjs"):
+        (output / name).write_bytes((ROOT / "tools" / name).read_bytes())
 
 
 def emit_stage_music(output):
@@ -178,12 +214,15 @@ STARTUP_SMOKE_JS = """
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-tarball", type=Path, help="Use a local love.js 11.4.1 npm tarball")
+    parser.add_argument("--sdk-tarball", type=Path, help="Use a local game-sdk 0.13.0 npm tarball")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--solo", action="store_true", help="Allow local gameplay")
     mode.add_argument("--solo-smoke", action="store_true", help="Build a test-only playthrough")
     mode.add_argument("--solo-pas-startup-smoke", action="store_true", help="Build test-only native startup tracer")
+    mode.add_argument("--solo-pas-runtime", action="store_true", help="Build read-only PAS startup artifact")
     args = parser.parse_args()
-    solo = args.solo or args.solo_smoke or args.solo_pas_startup_smoke
+    solo = args.solo or args.solo_smoke or args.solo_pas_startup_smoke or args.solo_pas_runtime
     smoke = args.solo_smoke or args.solo_pas_startup_smoke
-    build_preview(read_runtime(args.runtime_tarball), build_game(solo, smoke, args.solo_pas_startup_smoke),
-                  solo, smoke, args.solo_pas_startup_smoke)
+    sdk = read_sdk(args.sdk_tarball) if args.solo_pas_runtime else None
+    build_preview(read_runtime(args.runtime_tarball), build_game(solo, smoke, args.solo_pas_startup_smoke, args.solo_pas_runtime),
+                  solo, smoke, args.solo_pas_startup_smoke, sdk)

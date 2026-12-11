@@ -1,3 +1,19 @@
+if love.filesystem.getInfo("web-pas-runtime.flag", "file") then
+	local update = love.update
+	local reported = false
+	function love.update(dt)
+		update(dt)
+		if not reported and love.filesystem.getInfo("slotbound-test-observer", "file") then
+			local menu = require("src.ui.mainmenu")
+			local slot = RunSaveSlots[2]
+			print(("SLOTBOUND_PAS_STARTUP_LOADED unlock=%s slot=%s wave=%s"):format(
+				tostring((menu.stageSelect.unlockedStages or {})[2] == true),
+				tostring(slot ~= nil), tostring(slot and slot.wave or 0)))
+			reported = true
+		end
+	end
+	return
+end
 if love.filesystem.getInfo("web-pas-startup-smoke.flag", "file") then
 	local read = love.filesystem.read
 	function love.filesystem.read(path, ...)

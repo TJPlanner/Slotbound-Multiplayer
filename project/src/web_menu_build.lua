@@ -2,7 +2,8 @@ local filesystem = love and love.filesystem
 local menuOnly = filesystem and filesystem.getInfo("web-menu.flag", "file") ~= nil
 local solo = filesystem and filesystem.getInfo("web-solo.flag", "file") ~= nil
 local startupSmoke = filesystem and filesystem.getInfo("web-pas-startup-smoke.flag", "file") ~= nil
-local M = { enabled = menuOnly or solo, menuOnly = menuOnly, solo = solo, startupSmoke = startupSmoke }
+local startupRuntime = filesystem and filesystem.getInfo("web-pas-runtime.flag", "file") ~= nil
+local M = { enabled = menuOnly or solo, menuOnly = menuOnly, solo = solo, startupSmoke = startupSmoke, startupRuntime = startupRuntime }
 
 local announced = false
 local stageMusicRun = false
