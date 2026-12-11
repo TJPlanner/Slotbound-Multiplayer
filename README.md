@@ -168,6 +168,19 @@ representative envelopes with actual codec fields. These repetitive fixtures
 do not establish a worst-case bound. Real iPhone Safari and Android Chrome
 compatibility, actual late-game play and Shell/PAS persistence remain unverified.
 
+The standalone `tools/web_pas_storage.mjs` tracer binds to an already
+connected RuntimeClient-compatible storage port. `createCheckpointStorage(port)`
+provides `load(restore)`, `save(bytes, summary)`, and `flush()`. Load reads
+the `auto` slot once per attempt; a nonempty schema 1 save is decoded and
+the async native restore callback must succeed (reject or return `false` to
+refuse it). Writes and flushes are blocked until load succeeds. Failed loads
+may be retried; concurrent loads and reload after success are rejected.
+Save forwards the SDK result and errors without inventing revisions or retries.
+
+Run the fake-port unit tests with `node --test tools/test_web_pas_storage.mjs`.
+This is not loaded by previews and is not SDK, iframe, or Shell integration
+evidence; actual persistence and mobile browser compatibility remain unverified.
+
 ## 仓库目录结构
 
 ```text
