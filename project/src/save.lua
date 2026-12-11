@@ -913,18 +913,21 @@ function M.save(a1, writeTracer)
 end
 
 local startupConsumed = false
-local function rejectWebStartup(message)
-	if webMenu.startupRuntime then return nil, false end
+local function rejectWebStartup(message, reason)
+	if webMenu.startupRuntime then
+		print("SLOTBOUND_PAS_STARTUP_REASON " .. reason)
+		return nil, false
+	end
 	error(message, 0)
 end
 
 local function loadWebStartup()
-	if startupConsumed then return rejectWebStartup("Browser startup save was already consumed.") end
+	if startupConsumed then return rejectWebStartup("Browser startup save was already consumed.", "already-consumed") end
 	startupConsumed = true
 	local fs = love.filesystem
 	local directory = "slotbound-pas-startup"
 	if fs.getInfo(directory) or not fs.createDirectory(directory) then
-		return rejectWebStartup("Browser startup save handoff is missing or invalid.")
+		return rejectWebStartup("Browser startup save handoff is missing or invalid.", "directory")
 	end
 	print("SLOTBOUND_PAS_STARTUP_REQUEST " .. fs.getSaveDirectory() .. "/" .. directory)
 	local statusPath, dataPath = directory .. "/status", directory .. "/data"
@@ -941,16 +944,16 @@ local function loadWebStartup()
 	local status = consume(statusPath, 32)
 	local bytes = consume(dataPath, s7 + 1)
 	if not fs.remove(directory) then failed = true end
-	if failed then return rejectWebStartup("Browser startup save handoff is missing or invalid.") end
+	if failed then return rejectWebStartup("Browser startup save handoff is missing or invalid.", "file-io") end
 	if status == "empty" and bytes == nil then
 		print("SLOTBOUND_PAS_STARTUP_ACCEPTED empty")
 		return nil
 	end
 	if status ~= "present" or type(bytes) ~= "string" or #bytes > s7 then
-		return rejectWebStartup("Browser startup save handoff is missing or invalid.")
+		return rejectWebStartup("Browser startup save handoff is missing or invalid.", "file-missing-or-invalid")
 	end
 	local save = fn17(bytes)
-	if not save then return rejectWebStartup("Browser startup save is invalid.") end
+	if not save then return rejectWebStartup("Browser startup save is invalid.", "native-parser") end
 	print("SLOTBOUND_PAS_STARTUP_ACCEPTED present")
 	return save
 end

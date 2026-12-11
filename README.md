@@ -125,6 +125,8 @@ For offline reproducibility, pass `--runtime-tarball` for love.js and
 and restores the auto slot before reporting ready; writes remain disabled.
 Rejected native startup ends before menu initialization and offers reload and
 retry. The browser test retries malformed data with a valid second read.
+It also seeds a pre-existing test observer marker on retry, exercising the
+IDBFS reload race without changing the saved checkpoint.
 Deployment, live PAS, write synchronization, Private Preview and mobile remain
 unverified. Normal menu, solo and startup-smoke builds do not load the SDK.
 

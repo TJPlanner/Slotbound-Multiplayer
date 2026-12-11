@@ -136,14 +136,25 @@ function startNative(bytes) {
       previous(message);
       const request = /^SLOTBOUND_PAS_STARTUP_REQUEST (.+)$/.exec(message);
       if (request) {
+        let phase = "data";
         try {
           if (bytes !== null) Module.FS_createDataFile(request[1], "data", bytes, true, true);
-          if (window.slotboundRuntimeTestObserver === true)
-            Module.FS_createDataFile(request[1].replace(/\/slotbound-pas-startup$/, ""),
-              "slotbound-test-observer", new Uint8Array(), true, true);
+          phase = "observer";
+          if (window.slotboundRuntimeTestObserver === true) {
+            const directory = request[1].replace(/\/slotbound-pas-startup$/, "");
+            // The test marker can survive a reload via IDBFS. Replace only this
+            // marker; all other unlink errors still reject the handoff.
+            try { Module.FS_unlink(`${directory}/slotbound-test-observer`); }
+            catch (error) { if (error?.errno !== 44) throw error; }
+            Module.FS_createDataFile(directory, "slotbound-test-observer", new Uint8Array(), true, true);
+          }
+          phase = "status";
           Module.FS_createDataFile(request[1], "status",
             new TextEncoder().encode(bytes === null ? "empty" : "present"), true, true);
-        } catch { fail(); }
+        } catch (error) {
+          console.log(`SLOTBOUND_PAS_STARTUP_REASON js-handoff-${phase}-${Number.isInteger(error?.errno) ? error.errno : "unknown"}`);
+          fail();
+        }
       }
       const acceptance = /^SLOTBOUND_PAS_STARTUP_ACCEPTED (empty|present)$/.exec(message);
       if (acceptance) {

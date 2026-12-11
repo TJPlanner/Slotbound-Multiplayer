@@ -59,8 +59,10 @@ function serve(request, response, directory = output) {
             }
             if (method !== "storage.getProgress") throw new Error("unexpected storage request");
             window.readCount++;
+            console.log("SLOTBOUND_PAS_HOST_READ " + window.readCount);
             await new Promise(resolve => { window.releaseRead = resolve; });
             if (window.caseData.failed) throw new Error("read failed");
+            console.log("SLOTBOUND_PAS_HOST_RESPONSE " + window.readCount + " " + (window.readCount === 1 ? "initial" : "retry"));
             return window.readCount === 1 ? window.caseData.saved : window.caseData.retrySaved;
           },
         });
@@ -353,21 +355,52 @@ if (runtimeStartup) test("RuntimeClient PAS startup", { timeout: 420000 }, async
       assert.ok(!observations.some(line => line.startsWith("SLOTBOUND_WEB_MENU_READY ")), item.name);
       if (item.retrySaved) {
         assert.ok(observations.includes("SLOTBOUND_PAS_STARTUP_REJECTED"));
+        assert.ok(observations.includes("SLOTBOUND_PAS_STARTUP_REASON native-parser"));
         assert.ok(!observations.some(line => line.startsWith("SLOTBOUND_WEB_ERROR")));
         await retry.click();
         await page.waitForFunction(() => window.readCount === 2, null, { timeout: 30000 });
         assert.equal(await page.evaluate(() => window.readyCount), 0);
         assert.equal(await page.evaluate(() => window.writeCount), 0);
+        // Simulate the prior rejected document's observer surviving an IDBFS sync.
+        // Seed only the test marker, not the native handoff or saved progress.
+        const gameFrame = page.frames().find(candidate => candidate !== page.mainFrame());
+        await gameFrame.evaluate(() => {
+          let create;
+          Object.defineProperty(Module, "FS_createDataFile", {
+            configurable: true,
+            set(fn) {
+              create = function (directory, name, ...args) {
+                if (name === "data" && directory.endsWith("/slotbound-pas-startup")) {
+                  const parent = directory.replace(/\/slotbound-pas-startup$/, "");
+                  try { Module.FS_unlink(`${parent}/slotbound-test-observer`); }
+                  catch (error) { if (error.errno !== 44) throw error; }
+                  fn(parent, "slotbound-test-observer", new Uint8Array(), true, true);
+                  console.log("SLOTBOUND_PAS_HOST_OBSERVER preexisting");
+                }
+                return fn(directory, name, ...args);
+              };
+            },
+            get() { return create; },
+          });
+        });
         await page.evaluate(() => window.releaseRead());
         try {
-          await page.waitForFunction(() => window.readyCount === 1, null, { timeout: 120000 });
+          await Promise.race([
+            page.waitForFunction(() => window.readyCount === 1, null, { timeout: 120000 }),
+            retry.waitFor({ timeout: 120000 }).then(() => { throw new Error("retry rejected"); }),
+          ]);
+          assert.equal(await page.evaluate(() => window.readyCount), 1);
         } catch (error) {
           const phase = await page.evaluate(() => ({ reads: window.readCount, ready: window.readyCount, mode: window.mode }));
-          const safe = observations.filter((line) => /^(SLOTBOUND_PAS_STARTUP_|SLOTBOUND_WEB_MENU_READY|pageerror:|requestfailed:)/.test(line));
+          const safe = observations.filter((line) => /^(SLOTBOUND_PAS_STARTUP_|SLOTBOUND_PAS_HOST_|SLOTBOUND_WEB_MENU_READY)/.test(line));
           throw new Error(`retry after second read: ${JSON.stringify(phase)}; ${safe.slice(-20).join(" | ")}; ${error.message}`);
         }
+        t.diagnostic(`retry signals: ${observations.filter(line => /^(SLOTBOUND_PAS_STARTUP_REASON|SLOTBOUND_PAS_HOST_)/.test(line)).join(" | ")}`);
         assert.ok(observations.includes("SLOTBOUND_PAS_STARTUP_ACCEPTED present"));
+        assert.ok(observations.includes("SLOTBOUND_PAS_HOST_OBSERVER preexisting"));
         assert.ok(observations.includes("SLOTBOUND_PAS_STARTUP_LOADED unlock=true slot=true wave=3"));
+        assert.equal(observations.filter(line => line === "SLOTBOUND_PAS_STARTUP_REJECTED").length, 1);
+        assert.equal(observations.filter(line => line === "SLOTBOUND_PAS_STARTUP_ACCEPTED present").length, 1);
         assert.ok(observations.some(line => line.startsWith("SLOTBOUND_WEB_MENU_READY ")));
         await page.waitForTimeout(300);
         assert.equal(await page.evaluate(() => window.readyCount), 1);
