@@ -3,7 +3,8 @@ local menuOnly = filesystem and filesystem.getInfo("web-menu.flag", "file") ~= n
 local solo = filesystem and filesystem.getInfo("web-solo.flag", "file") ~= nil
 local startupSmoke = filesystem and filesystem.getInfo("web-pas-startup-smoke.flag", "file") ~= nil
 local startupRuntime = filesystem and filesystem.getInfo("web-pas-runtime.flag", "file") ~= nil
-local M = { enabled = menuOnly or solo, menuOnly = menuOnly, solo = solo, startupSmoke = startupSmoke, startupRuntime = startupRuntime }
+local writeSmoke = filesystem and filesystem.getInfo("web-pas-write-smoke.flag", "file") ~= nil
+local M = { enabled = menuOnly or solo, menuOnly = menuOnly, solo = solo, startupSmoke = startupSmoke, startupRuntime = startupRuntime, writeSmoke = writeSmoke }
 
 local announced = false
 local stageMusicRun = false

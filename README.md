@@ -128,6 +128,17 @@ retry. The browser test retries malformed data with a valid second read.
 Deployment, live PAS, write synchronization, Private Preview and mobile remain
 unverified. Normal menu, solo and startup-smoke builds do not load the SDK.
 
+The separate `--solo-pas-write-smoke` build is a test-only checkpoint tracer,
+not an ordinary-play artifact. Its seeded Chromium fixture submits the native
+pre-action saves through the SDK; writes are ordered and bounded, and the
+display distinguishes pending, queued, synced and error. The Shell owns
+revisions and durability. A timeout or disconnect after submission has an
+unknown outcome and blocks further writes for that session; reloading does not
+cancel the old host operation. The test harness holds the first captured bytes
+until the second capture so its host latches stay within the SDK deadline.
+Save-and-return, terminal clearing, actual remote
+PAS, full campaign and mobile remain unverified.
+
 This test-only artifact supplies empty, valid, invalid, missing and malformed
 startup responses, including failed handoff and read, through an ephemeral filesystem handoff. Lua consumes the
 handoff once using the native parser and normal startup consumer; acceptance

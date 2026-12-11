@@ -30,7 +30,7 @@ test("empty startup, write and restore binary through a fresh adapter", async ()
   assert.deepEqual(Object.keys(input).sort(), ["data", "schemaVersion", "slotId", "summary"]);
   assert.equal(input.slotId, "auto");
   assert.equal(input.schemaVersion, 1);
-  assert.strictEqual(input.summary, summary);
+  assert.deepEqual(input.summary, summary);
   assert.equal(input.data.codec, "gzip-base64-v1");
   const second = createCheckpointStorage(port);
   assert.equal(await second.load(async (restored) => assert.deepEqual(restored, bytes)), "restored");
@@ -108,12 +108,97 @@ test("SDK conflict, oversize and flush failures propagate unchanged", async () =
   const port = fakePort();
   const adapter = createCheckpointStorage(port);
   await adapter.load(accept);
-  for (const code of ["SAVE_CONFLICT", "SAVE_TOO_LARGE"]) {
+  const failure = new Error("flush failed");
+  port.flush = async () => { throw failure; };
+  await assert.rejects(adapter.flush(), (actual) => actual === failure);
+  for (const code of ["SAVE_TOO_LARGE", "SAVE_CONFLICT"]) {
     const error = Object.assign(new Error(code), { code });
     port.saveProgress = async () => { throw error; };
     await assert.rejects(adapter.save(bytes, summary), (actual) => actual === error);
   }
-  const failure = new Error("flush failed");
-  port.flush = async () => { throw failure; };
-  await assert.rejects(adapter.flush(), (actual) => actual === failure);
+  await assert.rejects(adapter.flush(), /CHECKPOINT_CONFLICT/);
+});
+
+test("writes serialize, snapshot input, bound the queue, and recover after errors", async () => {
+  const port = fakePort();
+  const adapter = createCheckpointStorage(port);
+  await adapter.load(accept);
+  let release, started;
+  const entered = new Promise((resolve) => { started = resolve; });
+  port.saveProgress = async (input) => {
+    port.calls.writes.push(input);
+    if (port.calls.writes.length === 1) {
+      started();
+      await new Promise((resolve) => { release = resolve; });
+      throw new Error("offline");
+    }
+    return { status: "synced" };
+  };
+  const first = adapter.save(bytes, summary);
+  const secondBytes = Uint8Array.from([4, 5, 6]);
+  const second = adapter.save(secondBytes, summary);
+  secondBytes[0] = 9;
+  await assert.rejects(adapter.save(bytes, summary), /CHECKPOINT_QUEUE_FULL/);
+  await entered;
+  assert.equal(port.calls.writes.length, 1);
+  release();
+  await assert.rejects(first, /offline/);
+  assert.deepEqual(await second, { status: "synced" });
+  assert.equal(port.calls.writes.length, 2);
+  const { decodeCheckpoint } = await import("./web_pas_codec.mjs");
+  assert.deepEqual(await decodeCheckpoint(port.calls.writes[1].data), Uint8Array.from([4, 5, 6]));
+  assert.deepEqual(await adapter.save(bytes, summary), { status: "synced" });
+});
+
+test("a reported conflict blocks pending and future writes", async () => {
+  const port = fakePort();
+  const adapter = createCheckpointStorage(port);
+  await adapter.load(accept);
+  let release, started;
+  const entered = new Promise((resolve) => { started = resolve; });
+  port.saveProgress = async (input) => {
+    port.calls.writes.push(input);
+    started();
+    await new Promise((resolve) => { release = resolve; });
+    throw Object.assign(new Error("conflict"), { code: "SAVE_CONFLICT" });
+  };
+  const first = adapter.save(bytes, summary);
+  const second = adapter.save(bytes, summary);
+  await entered;
+  release();
+  await assert.rejects(first, /conflict/);
+  await assert.rejects(second, /CHECKPOINT_CONFLICT/);
+  await assert.rejects(adapter.save(bytes, summary), /CHECKPOINT_CONFLICT/);
+  assert.equal(port.calls.writes.length, 1);
+});
+
+test("unknown SDK outcomes block queued and future writes even after late host completion", async (t) => {
+  for (const code of ["REQUEST_TIMEOUT", "CLIENT_DISCONNECTED", "REQUEST_ABORTED", "NOT_CONNECTED"]) {
+    await t.test(code, async () => {
+      const port = fakePort();
+      const adapter = createCheckpointStorage(port);
+      await adapter.load(accept);
+      let rejectRequest, completeHost, started, completed = false;
+      const entered = new Promise((resolve) => { started = resolve; });
+      const host = new Promise((resolve) => { completeHost = resolve; }).then(() => { completed = true; });
+      port.saveProgress = async (input) => {
+        port.calls.writes.push(input);
+        started();
+        return new Promise((resolve, reject) => { rejectRequest = reject; });
+      };
+      const first = adapter.save(bytes, summary);
+      const second = adapter.save(bytes, summary);
+      await entered;
+      rejectRequest(Object.assign(new Error(code), { code }));
+      await assert.rejects(first, /CHECKPOINT_UNKNOWN_OUTCOME/);
+      await assert.rejects(second, /CHECKPOINT_UNKNOWN_OUTCOME/);
+      completeHost();
+      await host;
+      assert.equal(completed, true);
+      await assert.rejects(adapter.save(bytes, summary), /CHECKPOINT_UNKNOWN_OUTCOME/);
+      await assert.rejects(adapter.flush(), /CHECKPOINT_UNKNOWN_OUTCOME/);
+      assert.equal(port.calls.writes.length, 1);
+      assert.equal(port.calls.flushes, 0);
+    });
+  }
 });

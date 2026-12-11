@@ -852,8 +852,17 @@ local function fn26(a1)
 	return false
 end
 
-function M.save(a1)
-	if webMenu.enabled then
+local function emitWebCheckpoint(bytes)
+	print(("SLOTBOUND_PAS_SAVE_BEGIN %d"):format(#bytes))
+	for offset = 1, #bytes, 6144 do
+		local encoded = love.data.encode("string", "base64", bytes:sub(offset, offset + 6143))
+		print("SLOTBOUND_PAS_SAVE_CHUNK " .. encoded)
+	end
+	print("SLOTBOUND_PAS_SAVE_END")
+end
+
+function M.save(a1, writeTracer)
+	if webMenu.enabled and not (webMenu.writeSmoke and writeTracer == true) then
 		print("Persistent saves are unavailable in the browser menu preview.")
 		return false
 	end
@@ -867,6 +876,11 @@ function M.save(a1)
 	local v2 = "return " .. M.serialize(a1)
 
 	if #v2 > s7 then
+		return false
+	end
+	if webMenu.writeSmoke then
+		emitWebCheckpoint(v2)
+		-- A synchronous Lua return cannot acknowledge an asynchronous host write.
 		return false
 	end
 

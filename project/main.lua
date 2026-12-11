@@ -26615,7 +26615,7 @@ function s11(a1)
 
 	v1.achievements = require("src.game.achievements").fromProgress(v1)
 
-	local ok, res = pcall(Save.save, v1)
+	local ok, res = pcall(Save.save, v1, webMenu.writeSmoke and type(a1) == "table" and a1.webCheckpointTracer == true)
 
 	return ok and res == true
 end

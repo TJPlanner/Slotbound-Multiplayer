@@ -38,17 +38,25 @@ function serve(request, response, directory = output) {
         <script type="module">
         import { RuntimeHostBridge } from "/sdk/host.js";
         const frame = document.querySelector("iframe");
-        window.readyCount = 0; window.readCount = 0; window.writeCount = 0; window.mode = "";
+        window.readyCount = 0; window.readCount = 0; window.writeCount = 0; window.mode = ""; window.hostWrites = []; window.hostCompleted = [];
         window.addEventListener("message", event => {
           if (event.source === frame.contentWindow && event.data?.type === "RANDSEED_RUNTIME_REQUEST"
               && ["storage.saveProgress", "storage.flush"].includes(event.data.method)) window.writeCount++;
         });
         const bridge = new RuntimeHostBridge({ frame, gameId: "test-slotbound",
           runtimeOrigin: "http://localhost:${port}", initialState: { sound: { muted: false } },
-          capabilities: window.caseData.denied ? [] : ["storage.getProgress"],
+          capabilities: window.caseData.denied ? [] : ["storage.getProgress", ...(window.caseData.write && !window.caseData.noWrite ? ["storage.saveProgress"] : [])],
           onReadinessModeChange: mode => { window.mode = mode; },
           onGameReady: () => { window.readyCount++; },
-          onStorageRequest: async method => {
+          onStorageRequest: async (method, payload) => {
+            if (method === "storage.saveProgress") {
+              window.hostWrites.push(payload);
+              const index = window.hostWrites.length;
+              await new Promise(resolve => { window["releaseWrite" + index] = resolve; });
+              window.hostCompleted.push(index);
+              if (window.caseData.writeFailure && index === 1) throw new Error("write failed");
+              return { status: index === 1 ? "queued" : "synced" };
+            }
             if (method !== "storage.getProgress") throw new Error("unexpected storage request");
             window.readCount++;
             await new Promise(resolve => { window.releaseRead = resolve; });
@@ -351,7 +359,13 @@ if (runtimeStartup) test("RuntimeClient PAS startup", { timeout: 420000 }, async
         assert.equal(await page.evaluate(() => window.readyCount), 0);
         assert.equal(await page.evaluate(() => window.writeCount), 0);
         await page.evaluate(() => window.releaseRead());
-        await page.waitForFunction(() => window.readyCount === 1, null, { timeout: 120000 });
+        try {
+          await page.waitForFunction(() => window.readyCount === 1, null, { timeout: 120000 });
+        } catch (error) {
+          const phase = await page.evaluate(() => ({ reads: window.readCount, ready: window.readyCount, mode: window.mode }));
+          const safe = observations.filter((line) => /^(SLOTBOUND_PAS_STARTUP_|SLOTBOUND_WEB_MENU_READY|pageerror:|requestfailed:)/.test(line));
+          throw new Error(`retry after second read: ${JSON.stringify(phase)}; ${safe.slice(-20).join(" | ")}; ${error.message}`);
+        }
         assert.ok(observations.includes("SLOTBOUND_PAS_STARTUP_ACCEPTED present"));
         assert.ok(observations.includes("SLOTBOUND_PAS_STARTUP_LOADED unlock=true slot=true wave=3"));
         assert.ok(observations.some(line => line.startsWith("SLOTBOUND_WEB_MENU_READY ")));
@@ -362,6 +376,131 @@ if (runtimeStartup) test("RuntimeClient PAS startup", { timeout: 420000 }, async
     assert.equal(await page.evaluate(() => window.writeCount), 0, item.name);
     await page.close();
     t.diagnostic(`${item.name}: completed`);
+  }
+});
+
+async function waitForObserved(page, observed, prefix, timeout = 120000) {
+  if (observed.some((line) => line.startsWith(prefix))) return;
+  await page.waitForEvent("console", {
+    predicate: (message) => message.text().startsWith(prefix),
+    timeout,
+  });
+}
+
+async function verifyHostCheckpoint(page, frame, observed, index) {
+  const envelope = await page.evaluate((i) => window.hostWrites[i], index);
+  assert.equal(envelope.slotId, "auto");
+  assert.equal(envelope.schemaVersion, 1);
+  assert.equal(envelope.data.codec, "gzip-base64-v1");
+  const bytes = gunzipSync(Buffer.from(envelope.data.payload, "base64"));
+  assert.ok(bytes.toString("utf8").startsWith("return {"));
+  const request = observed.find((line) => line.startsWith("SLOTBOUND_PAS_STARTUP_REQUEST "));
+  const root = request.slice("SLOTBOUND_PAS_STARTUP_REQUEST ".length).replace(/\/slotbound-pas-startup$/, "");
+  await frame.evaluate(({ data, dir }) => {
+    try { Module.FS_unlink(`${dir}/slotbound-host-checkpoint`); } catch {}
+    Module.FS_createDataFile(dir, "slotbound-host-checkpoint", new Uint8Array(data), true, true);
+  }, { data: [...bytes], dir: root });
+  const verified = waitForObserved(page, observed, `SLOTBOUND_WRITE_HOST_BYTES_OK ${index + 1}`);
+  await page.keyboard.press(index === 0 ? "F10" : "F11");
+  await verified;
+}
+
+async function runWriteCase(browser, url, item) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+  try {
+    await page.addInitScript((data) => {
+      window.caseData = data;
+      window.slotboundPasTestHoldUntilSecond = true;
+      window.statusHistory = [];
+      document.addEventListener("DOMContentLoaded", () => {
+        new MutationObserver(() => {
+          const text = document.querySelector('[role="status"]')?.textContent;
+          if (text) window.statusHistory.push(text);
+        }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      });
+    }, item);
+    const observed = [];
+    page.on("console", (message) => observed.push(message.text()));
+    page.on("pageerror", (error) => observed.push(`pageerror: ${error.message}`));
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => window.readCount === 1);
+    assert.equal(await page.evaluate(() => window.writeCount), 0);
+    await page.evaluate(() => window.releaseRead());
+    if (item.failed) {
+      await page.frameLocator("iframe").getByRole("button", { name: "Reload and retry" }).waitFor();
+      assert.equal(await page.evaluate(() => window.readyCount), 0);
+      assert.equal(await page.evaluate(() => window.writeCount), 0);
+      return;
+    }
+    await page.waitForFunction(() => window.readyCount === 1, null, { timeout: 120000 });
+    const frame = page.frames().find((entry) => entry.url().includes("/index.html"));
+    if (!item.noWrite) {
+      await frame.evaluate(() => {
+        Module.print("SLOTBOUND_PAS_SAVE_BEGIN 1");
+        Module.print("SLOTBOUND_PAS_SAVE_CHUNK !!!!");
+        Module.print("SLOTBOUND_PAS_SAVE_END");
+      });
+      await page.frameLocator("iframe").getByRole("status").filter({ hasText: "error" }).waitFor();
+      assert.equal(await page.evaluate(() => window.writeCount), 0);
+    }
+    await waitForObserved(page, observed, "SLOTBOUND_WEB_GUIDED_PLAY ");
+    const captured = waitForObserved(page, observed, "SLOTBOUND_WRITE_CAPTURE 2 ", 180000);
+    await frame.locator("#canvas").click({ position: { x: 10, y: 10 } });
+    await page.keyboard.press("F8");
+    await captured;
+    await checkWriteCase(page, frame, observed, item);
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkWriteCase(page, frame, observed, item) {
+  const captures = observed.filter((line) => line.startsWith("SLOTBOUND_WRITE_CAPTURE "));
+  assert.equal(captures.length, 2, observed.slice(-15).join(" | "));
+  assert.notEqual(captures[0].replace(/^SLOTBOUND_WRITE_CAPTURE \d /, ""), captures[1].replace(/^SLOTBOUND_WRITE_CAPTURE \d /, ""));
+  const status = page.frameLocator("iframe").getByRole("status");
+  if (item.noWrite) {
+    await status.filter({ hasText: "error" }).waitFor();
+    assert.equal(await page.evaluate(() => window.writeCount), 0);
+    return;
+  }
+  await page.waitForFunction(() => window.hostWrites.length === 1 && typeof window.releaseWrite1 === "function");
+  assert.equal(await page.evaluate(() => window.hostWrites.length), 1);
+  assert.match(await status.textContent(), /pending/);
+  assert.ok((await frame.evaluate(() => window.statusHistory)).some((value) => value.includes("pending")));
+  if (item.timeout) {
+    await status.filter({ hasText: "unknown-outcome" }).waitFor({ timeout: 15000 });
+    await page.evaluate(() => window.releaseWrite1());
+    await page.waitForFunction(() => window.hostCompleted.includes(1));
+    await page.waitForTimeout(500);
+    assert.equal(await page.evaluate(() => window.hostWrites.length), 1);
+    return;
+  }
+  await page.evaluate(() => window.releaseWrite1());
+  await page.waitForFunction(() => window.hostWrites.length === 2 && typeof window.releaseWrite2 === "function", null, { timeout: 4000 });
+  await status.filter({ hasText: item.writeFailure ? "1 error" : "1 queued" }).waitFor({ timeout: 3000 });
+  assert.match(await status.textContent(), /2 pending/);
+  await page.evaluate(() => window.releaseWrite2());
+  await status.filter({ hasText: "2 synced" }).waitFor({ timeout: 4000 });
+  if (item.writeFailure) assert.match(await status.textContent(), /1 error/);
+  else for (let i = 0; i < 2; i++) await verifyHostCheckpoint(page, frame, observed, i);
+  assert.ok(!observed.some((line) => line.startsWith("SLOTBOUND_WEB_ERROR") || line.startsWith("pageerror:")), observed.slice(-15).join(" | "));
+}
+
+if (runtimeStartup) test("RuntimeClient PAS checkpoint writes", { timeout: 600000 }, async (t) => {
+  const server = createServer((request, response) => serve(request, response, "web-solo-pas-write-smoke"));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const cases = [
+    { write: true, saved: null }, { write: true, saved: null, writeFailure: true },
+    { write: true, saved: null, timeout: true }, { write: true, saved: null, noWrite: true },
+    { write: true, failed: true },
+  ];
+  for (const item of cases) {
+    t.diagnostic(`write case: ${JSON.stringify(item)}`);
+    await runWriteCase(browser, `http://127.0.0.1:${server.address().port}`, item);
   }
 });
 

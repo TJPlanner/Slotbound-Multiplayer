@@ -1,4 +1,5 @@
-if love.filesystem.getInfo("web-pas-runtime.flag", "file") then
+local writeSmoke = love.filesystem.getInfo("web-pas-write-smoke.flag", "file") ~= nil
+if love.filesystem.getInfo("web-pas-runtime.flag", "file") and not writeSmoke then
 	local update = love.update
 	local reported = false
 	function love.update(dt)
@@ -33,6 +34,7 @@ local waveOutcome
 local checkpointMode = false
 local checkpointSave
 local checkpointSource, decodedSave
+local sentCheckpoints = {}
 local beforeCoins, beforeSpins, beforeRoster
 local startCheckpointRequested = false
 local sizeMatrixMode = false
@@ -46,6 +48,13 @@ local mode = require("src.ui.flow").mode_select
 local guided = "play"
 local originalKeypressed = love.keypressed
 function love.keypressed(key, ...)
+	if (key == "f10" or key == "f11") and writeSmoke then
+		local index = key == "f10" and 1 or 2
+		local bytes = assert(love.filesystem.read("slotbound-host-checkpoint"))
+		assert(bytes == sentCheckpoints[index], "host checkpoint bytes differ from native save")
+		print(("SLOTBOUND_WRITE_HOST_BYTES_OK %d"):format(index))
+		return
+	end
 	if (key == "f8" or key == "f9") and step == "menu" and guided == "mode" then
 		checkpointMode, startCheckpointRequested = true, true
 		sizeMatrixMode = key == "f9"
@@ -446,17 +455,42 @@ local function firstDifference(a, b, path, precision)
 	end
 end
 
+local function saveRunFunction()
+	for i = 1, 200 do
+		local name, value = debug.getupvalue(beginRunFromMenuSelection, i)
+		if not name then break end
+		if name == "s11" then return value end
+	end
+	error("native save function missing")
+end
+
+local function writeCheckpoint()
+	local save = require("src.save")
+	local original = save.save
+	local captured
+	save.save = function(data, tracer)
+		assert(tracer, "write tracer not enabled")
+		captured = "return " .. save.serialize(data)
+		return original(data, tracer)
+	end
+	assert(saveRunFunction()({ webCheckpointTracer = true }) == false, "synchronous write acknowledged")
+	save.save = original
+	assert(RunSaveSlots[1] == __slotRunCheckpoint, "write did not capture pre-action checkpoint")
+	local decoded = assert(require("src.data.safe_lua_table").decode(captured))
+	local snap = assert(decoded.runSaves[1])
+	assert(snap.stage == 1 and snap.wave == 1, "wrong host checkpoint identity")
+	sentCheckpoints[#sentCheckpoints + 1] = captured
+	print(("SLOTBOUND_WRITE_CAPTURE %d roster=%d coins=%s spins=%s"):format(
+		#sentCheckpoints, #snap.state.battlefield.rosterSymbols,
+		snap.state.economy.coins, snap.state.economy.spinsLeft))
+end
+
 local function captureCheckpoint()
 	assert(__slotRunCheckpoint, "battle checkpoint missing")
 	local save = require("src.save")
 	local originalSave = save.save
 	save.save = function(data) checkpointSave = data return true end
-	local saveRun
-	for i = 1, 200 do
-		local name, value = debug.getupvalue(beginRunFromMenuSelection, i)
-		if not name then break end
-		if name == "s11" then saveRun = value break end
-	end
+	local saveRun = saveRunFunction()
 	assert(saveRun and saveRun(), "native save capture failed")
 	save.save = originalSave
 	assert(checkpointSave.runSaves[1] == __slotRunCheckpoint, "in-transit capture missed pre-battle checkpoint")
@@ -473,6 +507,7 @@ local function captureCheckpoint()
 	assert(not difference, "native save encoding mismatch: " .. tostring(difference))
 	print(("SLOTBOUND_WEB_CHECKPOINT_PRECISION count=%d first=%s type=numeric-tostring"):format(
 		precision.count, precision.first or "none"))
+	if writeSmoke then writeCheckpoint() end
 end
 
 -- Synthetic continuations use the real captured state and native save shapes;
@@ -815,6 +850,7 @@ function love.update(dt)
 	elseif step == "spin" and frames % 30 == 0 then
 		love.keypressed("space")
 		if slot.spin and slot.spin.active then
+			if writeSmoke and #sentCheckpoints == 0 then writeCheckpoint() end
 			spins = spins + 1
 			step, frames = "resolve", 0
 		end
@@ -831,7 +867,9 @@ function love.update(dt)
 		assert(waveOutcome.duration > 0 and battlefield.mode ~= "battle", "wave did not settle")
 		print("SLOTBOUND_WEB_SOLO_SETTLED " .. (waveOutcome.victory and "victory" or "defeat"))
 		assert(waveOutcome.victory, "seeded wave did not allow between-battles return")
-		if checkpointMode then
+		if checkpointMode and writeSmoke then
+			step, frames = "done", 0
+		elseif checkpointMode then
 			restoreCheckpoint()
 			step, frames = "done", 0
 		else

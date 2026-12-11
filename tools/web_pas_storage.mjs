@@ -6,6 +6,10 @@ const SCHEMA = 1;
 
 export function createCheckpointStorage(storage) {
   let state = "new";
+  let tail = Promise.resolve();
+  let pending = 0;
+  let conflicted = false;
+  let unknownOutcome = false;
 
   function requireReady() {
     if (state !== "ready") throw new Error("CHECKPOINT_STARTUP_REQUIRED");
@@ -33,16 +37,52 @@ export function createCheckpointStorage(storage) {
     }
   }
 
+  function conflict() {
+    conflicted = true;
+  }
+
+  function requireWritable() {
+    if (unknownOutcome) throw new Error("CHECKPOINT_UNKNOWN_OUTCOME");
+    if (conflicted) throw new Error("CHECKPOINT_CONFLICT");
+  }
+
+  function reportFailure(error) {
+    if (["REQUEST_TIMEOUT", "CLIENT_DISCONNECTED", "REQUEST_ABORTED", "NOT_CONNECTED"].includes(error?.code)) {
+      unknownOutcome = true;
+      throw new Error("CHECKPOINT_UNKNOWN_OUTCOME", { cause: error });
+    }
+    if (error?.code === "SAVE_CONFLICT") conflict();
+    throw error;
+  }
+
   async function save(bytes, summary) {
     requireReady();
-    const data = await encodeCheckpoint(bytes);
-    return storage.saveProgress({ slotId: SLOT, schemaVersion: SCHEMA, summary, data });
+    requireWritable();
+    if (!(bytes instanceof Uint8Array)) throw new Error("CHECKPOINT_INVALID_BYTES");
+    if (bytes.byteLength > 48 * 1024 * 1024) throw new Error("CHECKPOINT_NATIVE_TOO_LARGE");
+    if (pending >= 2) throw new Error("CHECKPOINT_QUEUE_FULL");
+    const snapshot = bytes.slice();
+    const savedSummary = structuredClone(summary);
+    pending++;
+    const operation = tail.then(async () => {
+      requireWritable();
+      const data = await encodeCheckpoint(snapshot);
+      requireWritable();
+      try {
+        return await storage.saveProgress({ slotId: SLOT, schemaVersion: SCHEMA, summary: savedSummary, data });
+      } catch (error) {
+        reportFailure(error);
+      }
+    });
+    tail = operation.catch(() => {}).then(() => { pending--; });
+    return operation;
   }
 
   async function flush() {
     requireReady();
+    requireWritable();
     return storage.flush();
   }
 
-  return { load, save, flush };
+  return { load, save, flush, conflict };
 }
