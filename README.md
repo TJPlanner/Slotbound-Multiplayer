@@ -143,6 +143,11 @@ wave-1 victory checkpoints, without blocking gameplay on a receipt. This is
 not release-ready: reload, terminal outcomes, Endless, late cores, other
 choices, save-and-return, actual remote PAS and mobile remain UNVERIFIED.
 
+The `--solo-pas-writable` build is an incomplete integration artifact: it
+requires PAS read and write capabilities and initializes the writable bridge,
+but gameplay does not yet send checkpoints. Do not deploy it as a save-enabled
+game until wave and terminal persistence have been implemented and verified.
+
 This test-only artifact supplies empty, valid, invalid, missing and malformed
 startup responses, including failed handoff and read, through an ephemeral filesystem handoff. Lua consumes the
 handoff once using the native parser and normal startup consumer; acceptance

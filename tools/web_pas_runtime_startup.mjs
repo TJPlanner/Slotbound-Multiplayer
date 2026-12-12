@@ -4,7 +4,7 @@ status.setAttribute("role", "alert");
 document.body.prepend(status);
 const writeStatus = document.createElement("div");
 writeStatus.setAttribute("role", "status");
-if (window.slotboundPasWriteSmoke) document.body.prepend(writeStatus);
+if (window.slotboundPasWriteSmoke || window.slotboundPasWritable) document.body.prepend(writeStatus);
 
 function copySaveChunk(frame, message) {
   const encoded = message.slice("SLOTBOUND_PAS_SAVE_CHUNK ".length);
@@ -54,6 +54,9 @@ function createSaveReceiver() {
     frame = null;
     const sequence = ++latest;
     if (pending === 0) { states.clear(); fatal = ""; }
+    for (const [id, value] of states) {
+      if (id < sequence - 2 && value !== "pending") states.delete(id);
+    }
     pending++;
     states.set(sequence, "pending");
     show();
@@ -176,8 +179,17 @@ async function startup() {
     ]);
     const client = new RuntimeClient({ readinessMode: "game" });
     await client.connect();
-    if (!client.getCapabilities().includes("storage.getProgress")) throw new Error("Unavailable");
+    const capabilities = client.getCapabilities();
+    if (!capabilities.includes("storage.getProgress") ||
+        (window.slotboundPasWritable && !capabilities.includes("storage.saveProgress"))) throw new Error("Unavailable");
     const checkpoint = createCheckpointStorage(client.storage);
+    if ((window.slotboundPasWriteSmoke || window.slotboundPasWritable) && capabilities.includes("storage.saveProgress")) {
+      client.storage.onSyncStatusChanged((event) => {
+        if (event.slotId === "auto" && (event.status === "conflict" || event.status === "migration-required"))
+          saves.conflict();
+      });
+      saves.ready(checkpoint);
+    }
     let started = false;
     const result = await checkpoint.load(async (bytes) => {
       started = true;
@@ -185,13 +197,6 @@ async function startup() {
     });
     if (!started && result === "empty") await startNative(null);
     client.markReady();
-    if (window.slotboundPasWriteSmoke && client.getCapabilities().includes("storage.saveProgress")) {
-      client.storage.onSyncStatusChanged((event) => {
-        if (event.slotId === "auto" && (event.status === "conflict" || event.status === "migration-required"))
-          saves.conflict();
-      });
-      saves.ready(checkpoint);
-    }
   } catch {
     showFailure();
   }

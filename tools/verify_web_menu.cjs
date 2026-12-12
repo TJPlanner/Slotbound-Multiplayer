@@ -537,6 +537,57 @@ if (runtimeStartup) test("RuntimeClient PAS checkpoint writes", { timeout: 60000
   }
 });
 
+if (runtimeStartup) test("writable PAS bridge startup and handoff", { timeout: 240000 }, async (t) => {
+  const server = createServer((request, response) => serve(request, response, "web-solo-pas-writable"));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const item of [{ write: false }, { write: true }, { write: true, writeFailure: true }, { write: true, timeout: true }]) {
+    const page = await browser.newPage();
+    try {
+      await page.addInitScript((data) => { window.caseData = { ...data, saved: null }; }, item);
+      await page.goto(`http://127.0.0.1:${server.address().port}`, { waitUntil: "domcontentloaded" });
+      if (!item.write) {
+        await page.frameLocator("iframe").getByRole("button", { name: "Reload and retry" }).waitFor();
+        assert.equal(await page.evaluate(() => window.readCount), 0);
+        assert.equal(await page.evaluate(() => window.readyCount), 0);
+        continue;
+      }
+      await page.waitForFunction(() => window.readCount === 1);
+      await page.evaluate(() => window.releaseRead());
+      await page.waitForFunction(() => window.readyCount === 1, null, { timeout: 120000 });
+      const frame = page.frames().find((entry) => entry.url().includes("/index.html"));
+      await frame.evaluate(() => {
+        Module.print("SLOTBOUND_PAS_SAVE_BEGIN 3");
+        Module.print("SLOTBOUND_PAS_SAVE_CHUNK YWJj");
+        Module.print("SLOTBOUND_PAS_SAVE_END");
+      });
+      await page.waitForFunction(() => window.hostWrites.length === 1 && typeof window.releaseWrite1 === "function");
+      const status = page.frameLocator("iframe").getByRole("status");
+      assert.match(await status.textContent(), /pending/);
+      const payload = await page.evaluate(() => window.hostWrites[0].data.payload);
+      assert.equal(gunzipSync(Buffer.from(payload, "base64")).toString(), "abc");
+      if (item.timeout) {
+        await status.filter({ hasText: "unknown-outcome" }).waitFor({ timeout: 15000 });
+        await page.evaluate(() => window.releaseWrite1());
+        await page.waitForFunction(() => window.hostCompleted.includes(1));
+        await frame.evaluate(() => {
+          Module.print("SLOTBOUND_PAS_SAVE_BEGIN 3");
+          Module.print("SLOTBOUND_PAS_SAVE_CHUNK YWJj");
+          Module.print("SLOTBOUND_PAS_SAVE_END");
+        });
+        assert.equal(await page.evaluate(() => window.writeCount), 1);
+      } else {
+        await page.evaluate(() => window.releaseWrite1());
+        await status.filter({ hasText: item.writeFailure ? "error" : "queued" }).waitFor();
+      }
+    } finally {
+      await page.close();
+    }
+  }
+});
+
 if (runtimeStartup) test("automatic PAS wave checkpoint", { timeout: 300000 }, async (t) => {
   const server = createServer((request, response) => serve(request, response, "web-solo-pas-write-smoke"));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

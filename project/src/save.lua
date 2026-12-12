@@ -862,7 +862,7 @@ local function emitWebCheckpoint(bytes)
 end
 
 function M.save(a1, writeTracer)
-	if webMenu.enabled and not (webMenu.writeSmoke and writeTracer == true) then
+	if webMenu.enabled and not ((webMenu.writeSmoke or webMenu.writable) and writeTracer == true) then
 		print("Persistent saves are unavailable in the browser menu preview.")
 		return false
 	end
@@ -878,7 +878,7 @@ function M.save(a1, writeTracer)
 	if #v2 > s7 then
 		return false
 	end
-	if webMenu.writeSmoke then
+	if webMenu.writeSmoke or webMenu.writable then
 		emitWebCheckpoint(v2)
 		-- A synchronous Lua return cannot acknowledge an asynchronous host write.
 		return false
