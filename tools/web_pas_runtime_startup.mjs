@@ -33,7 +33,12 @@ function createSaveReceiver() {
     const items = [...states].map(([id, value]) => `${id} ${value}`);
     writeStatus.textContent = `Checkpoint: ${[...items, fatal].filter(Boolean).join("; ")}`;
   };
-  function reject() { frame = null; fatal = blocked ? fatal : "error"; show(); }
+  function reject() {
+    frame = null;
+    fatal = blocked ? fatal : "error";
+    if (window.slotboundPasWritable) { blocked = true; if (adapter) adapter.block(); }
+    show();
+  }
   function begin(message) {
     if (frame) return reject();
     const match = /^SLOTBOUND_PAS_SAVE_BEGIN ([1-9][0-9]*)$/.exec(message);
@@ -77,13 +82,20 @@ function createSaveReceiver() {
       states.set(sequence, unknown ? "unknown-outcome" : conflict ? "conflict" : "error");
       if (unknown) { blocked = true; fatal = "unknown-outcome"; }
       if (conflict) { blocked = true; fatal = "conflict"; }
+      if (!unknown && !conflict && window.slotboundPasWritable) {
+        blocked = true; fatal = "error"; adapter.block();
+      }
       show();
     }).finally(() => { pending--; });
   }
   return {
     ready(value) { adapter = value; },
     conflict() { blocked = true; fatal = "conflict"; if (adapter) adapter.conflict(); show(); },
-    syncError() { fatal = "error"; show(); },
+    syncError() {
+      fatal = "error";
+      if (window.slotboundPasWritable) { blocked = true; if (adapter) adapter.block(); }
+      show();
+    },
     receive(message) {
       return routeSaveFrame(message, begin, chunk, end, reject);
     },

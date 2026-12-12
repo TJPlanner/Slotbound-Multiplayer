@@ -13437,6 +13437,7 @@ function __slotSavePasTerminal()
 	battlefield._pasTerminalCaptured = true
 	clearRunSaveForStage(battlefield.stage or battlefield.currentStage or CurrentStage or 1)
 	s11({ captureRun = false, webCheckpointTracer = true })
+	__slotAutoPasWaveActive = false
 end
 
 function __slotSettleSlotOriginite(a1)
@@ -16190,6 +16191,9 @@ local function fn96(a1, a2)
 end
 
 local function fn97()
+	if webMenu.writable then
+		return false
+	end
 	local v1 = fn4() or "en"
 	local v2 = {
 		screenShake = true,
@@ -16308,9 +16312,6 @@ local function fn97()
 	local okSave, Save = pcall(require, "src.save")
 
 	if not okSave or not Save or not Save.save then
-		if webMenu.writable and type(a1) == "table" and a1.webCheckpointTracer then
-			print("SLOTBOUND_PAS_SAVE_ERROR")
-		end
 		return false
 	end
 
@@ -16785,9 +16786,9 @@ local function fn98(a1)
 		kind = "button",
 		key = "resetSaveData",
 		label = Language.getText("settings_reset_save_data", language),
-		disabled = v2,
+		disabled = v2 or webMenu.writable,
 		set = function()
-			if v2 then
+			if v2 or webMenu.writable then
 				return
 			end
 
@@ -16962,6 +16963,9 @@ function closeMenuSettingsOverlay()
 	require("src.ui.widgets").smooth_scroll.stop(v1, "settingsScrollY")
 
 	v1.langDropdownOpen = false
+	if webMenu.writable and phase == "menu" and s11 then
+		s11({ captureRun = false })
+	end
 end
 
 function getSettingsScrollbarGeometry(a1, a2, a3, a4, a5)
@@ -26601,7 +26605,10 @@ function love.draw()
 end
 
 function s11(a1)
-	if (not webMenu.writable or type(a1) == "table" and a1.webCheckpointTracer == true)
+	local explicit = type(a1) == "table" and a1.webCheckpointTracer == true
+	local menuSave = webMenu.writable and not __slotAutoPasWaveActive and (phase == "menu" or phase == "upgrade")
+	local pasSave = webMenu.writable and (explicit or menuSave)
+	if (not webMenu.writable or explicit)
 		and (type(a1) ~= "table" or a1.captureRun ~= false) then
 		if not captureRunSaveForCurrentStage() and webMenu.writable then
 			print("SLOTBOUND_PAS_SAVE_ERROR")
@@ -26612,6 +26619,7 @@ function s11(a1)
 	local okSave, Save = pcall(require, "src.save")
 
 	if not okSave or not Save or not Save.save then
+		if pasSave then print("SLOTBOUND_PAS_SAVE_ERROR") end
 		return false
 	end
 
@@ -26646,9 +26654,9 @@ function s11(a1)
 
 	v1.achievements = require("src.game.achievements").fromProgress(v1)
 
-	local ok, res = pcall(Save.save, v1, (webMenu.writeSmoke or webMenu.writable) and type(a1) == "table" and a1.webCheckpointTracer == true)
+	local ok, res = pcall(Save.save, v1, pasSave or webMenu.writeSmoke and explicit)
 
-	if not ok and webMenu.writable and type(a1) == "table" and a1.webCheckpointTracer then
+	if not ok and pasSave then
 		print("SLOTBOUND_PAS_SAVE_ERROR")
 	end
 	return ok and res == true
@@ -35269,7 +35277,7 @@ function love.quit()
 		love.audio.stop()
 	end
 
-	if s11 then
+	if s11 and not webMenu.writable then
 		s11()
 	end
 

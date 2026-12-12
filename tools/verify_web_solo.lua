@@ -4,6 +4,7 @@ if love.filesystem.getInfo("web-pas-runtime.flag", "file") and not writeSmoke th
 	local update = love.update
 	local keypressed = love.keypressed
 	local reported = false
+	local settingsReported = false
 	function love.keypressed(key, ...)
 		if key == "f5" and love.filesystem.getInfo("web-pas-writable.flag", "file")
 			and love.filesystem.getInfo("slotbound-test-observer", "file") then
@@ -22,6 +23,27 @@ if love.filesystem.getInfo("web-pas-runtime.flag", "file") and not writeSmoke th
 				tostring((menu.stageSelect.unlockedStages or {})[2] == true),
 				tostring(slot ~= nil), tostring(slot and slot.wave or 0)))
 			reported = true
+			print("SLOTBOUND_PAS_VSYNC " .. tostring(ui.menuSettings.vsyncEnabled ~= false))
+		end
+		if not settingsReported and love.filesystem.getInfo("slotbound-test-observer", "file") then
+			local view = __slotPadSettingsView()
+			if view and view.settled then
+				for i, item in ipairs(view.items) do
+					if item.key == "resetSaveData" then
+						print("SLOTBOUND_PAS_RESET_DISABLED " .. tostring(item.disabled))
+					end
+					if item.key == "vsyncEnabled" then
+						local x, y = __slotSettingsRowAnchor(item, view.cx, view.cw,
+							view.cy + (i - 1) * view.rowH - view.scrollY, view.hasScrollbar, view.items)
+						if y >= view.cy and y <= view.cy + view.ch then
+							print(("SLOTBOUND_PAS_VSYNC_CONTROL %.2f %.2f"):format(
+								x * (screenScaleX or screenScale) + screenOffsetX,
+								y * (screenScaleY or screenScale) + screenOffsetY))
+							settingsReported = true
+						end
+					end
+				end
+			end
 		end
 	end
 	return
@@ -51,6 +73,8 @@ local startCheckpointRequested = false
 local sizeMatrixMode = false
 local waveCheckpointMode = false
 local autoPasMode, autoMidwaveSaved, autoForfeitMode, autoEndlessMode, autoReturnMode = false, false, false, false, false
+local autoDefeatMode, autoVictoryMode, terminalBalance = false, false, nil
+local autoCallbackFailure, callbackFailureReached = false, false
 local waveOtherCampaign, waveOtherEndless, waveRestoreCoins, waveRestoreJungsu
 local wave2Settlement, wave2SettlementCount = nil, 0
 local captureWaveCallback, waveCallbackSource, waveCallbackState
@@ -80,10 +104,15 @@ function love.keypressed(key, ...)
 		waveCheckpointMode, startCheckpointRequested = true, true
 		return
 	end
-	if (key == "f6" or key == "f4" or key == "f3" or key == "f2") and writeSmoke and step == "menu" and guided == "mode" then
+	if (key == "f6" or key == "f4" or key == "f3" or key == "f2" or key == "f1" or key == "f5"
+		or key == "v" or key == "x" or key == "z")
+		and writeSmoke and step == "menu" and guided == "mode" then
 		autoPasMode, __slotAutoPasWaveTracer, startCheckpointRequested = true, true, true
 		autoForfeitMode = key == "f4"
-		autoEndlessMode = key == "f3"
+		autoDefeatMode = key == "f1" or key == "f5" or key == "x"
+		autoVictoryMode = key == "v" or key == "z"
+		autoCallbackFailure = key == "x" or key == "z"
+		autoEndlessMode = key == "f3" or key == "f5"
 		autoReturnMode = key == "f2"
 		local save = require("src.save")
 		local original = save.save
@@ -93,7 +122,19 @@ function love.keypressed(key, ...)
 				local decoded = assert(require("src.data.safe_lua_table").decode(bytes))
 				local index = #sentCheckpoints + 1
 				local snap = autoEndlessMode and decoded.endless.runSaves[1] or decoded.runSaves[1]
-				if index == 3 and autoForfeitMode then
+				if index == 2 and (autoDefeatMode or autoVictoryMode) then
+					assert(snap == nil and battlefield.gameOver, "terminal checkpoint did not clear the run")
+					assert(decoded.originite == menu.getOriginiteAmount() and decoded.originite >= 23,
+						"terminal checkpoint missed settled reward")
+					assert(decoded.runSaves[2] and decoded.endless.runSaves[2], "terminal checkpoint lost other slots")
+					if autoEndlessMode then
+						assert(decoded.endless.best[1] and #decoded.endless.recent == 1, "endless result not saved")
+					end
+					if autoVictoryMode then
+						assert(decoded.clearedDifficulties[1][1] == true, "campaign clear not saved")
+					end
+					terminalBalance = decoded.originite
+				elseif index == 3 and autoForfeitMode then
 					assert(snap == nil and battlefield.gameOver, "terminal checkpoint did not clear the run")
 				else
 					assert(index <= 2 and snap and snap.stage == 1 and snap.wave == index, "wrong automatic checkpoint")
@@ -458,6 +499,10 @@ local function startBattle()
 	local originalEnd = battlefield.onWaveEnd
 	waveOutcome = nil
 	battlefield.onWaveEnd = function(result)
+		if autoCallbackFailure then
+			callbackFailureReached = true
+			error("injected wave callback failure")
+		end
 		originalEnd(result)
 		waveOutcome = result
 		if waveCheckpointMode and result.waveId == 1 then
@@ -943,7 +988,18 @@ function love.update(dt)
 	if love.filesystem.getInfo("web-pas-writable-smoke.flag", "file") and step == "menu" and not startupReported then
 		local saved = RunSaveSlots[1]
 		print(("SLOTBOUND_PAS_RETURN_LOADED %d"):format(saved and saved.wave or 0))
+		local endless = require("src.game.endless")
+		print(("SLOTBOUND_PAS_TERMINAL_LOADED balance=%d campaign=%s endless=%s other=%s best=%s recent=%d cleared=%s"):format(
+			menu.getOriginiteAmount(), tostring(saved ~= nil), tostring(endless.slot(1) ~= nil),
+			tostring(RunSaveSlots[2] ~= nil and endless.slot(2) ~= nil),
+			tostring(endless.best(1) ~= nil), #endless.serialize().recent,
+			tostring(((menu.stageSelect.clearedDifficulties or {})[1] or {})[1] == true)))
 		startupReported = true
+	end
+	if love.filesystem.getInfo("web-pas-writable-smoke.flag", "file") and step == "menu" and frames == 120 then
+		local endless = require("src.game.endless")
+		print(("SLOTBOUND_PAS_TERMINAL_RELOAD_STABLE balance=%d recent=%d"):format(
+			menu.getOriginiteAmount(), #endless.serialize().recent))
 	end
 	frames = frames + 1
 	if checkpointMode and step == "battle" and battlefield.mode == "battle" and not checkpointSave then
@@ -953,6 +1009,16 @@ function love.update(dt)
 		autoMidwaveSaved = true
 		assert(not saveRunFunction()(), "mid-wave save unexpectedly acknowledged")
 		assert(#sentCheckpoints == 1, "mid-wave save emitted a checkpoint")
+		if autoDefeatMode then
+			battlefield.baseHP = 1
+			battlefield.allies = {}
+			battlefield.originitePending = 23
+			print("SLOTBOUND_AUTO_WEAK_DEFENSE")
+		elseif autoVictoryMode then
+			battlefield.wave.id = getVictoryClearWaveForDifficulty(battlefield.difficulty)
+			battlefield.originitePending = 23
+			print("SLOTBOUND_AUTO_FINAL_WAVE_SEEDED")
+		end
 		print("SLOTBOUND_AUTO_MIDWAVE_SAVE")
 	end
 	if step == "menu" then
@@ -964,6 +1030,10 @@ function love.update(dt)
 				save.save = function() return true end
 			end
 			startRun()
+			if autoDefeatMode or autoVictoryMode then
+				RunSaveSlots[2] = assert(RunSave.make(2, 1, 1, collectRunState()))
+				require("src.game.endless").setSlot(2, assert(RunSave.make(2, 2, 1, collectRunState())))
+			end
 			if waveCheckpointMode then
 				waveOtherCampaign = assert(RunSave.make(2, 1, 1, collectRunState()))
 				waveOtherEndless = assert(RunSave.make(2, 2, 1, collectRunState()))
@@ -1025,6 +1095,25 @@ function love.update(dt)
 			assert(spins < 4, "four spins did not produce a roster")
 			step, frames = "spin", 0
 		end
+	elseif step == "battle" and autoCallbackFailure and callbackFailureReached then
+		print("SLOTBOUND_AUTO_CALLBACK_FAILURE")
+		step, frames = "auto_callback_failure", 0
+	elseif step == "auto_callback_failure" and frames >= 60 then
+		print("SLOTBOUND_AUTO_CALLBACK_FAILURE_STABLE")
+		step, frames = "done", 0
+	elseif step == "battle" and (autoDefeatMode or autoVictoryMode) and waveOutcome then
+		assert(waveOutcome.victory == autoVictoryMode and battlefield.gameOver
+			and battlefield.gameClear == autoVictoryMode, "battle terminal outcome mismatch")
+		assert(#sentCheckpoints == 2 and terminalBalance == menu.getOriginiteAmount(),
+			"terminal settlement did not match checkpoint")
+		print(("SLOTBOUND_AUTO_TERMINAL balance=%d endless=%s victory=%s"):format(
+			terminalBalance, tostring(autoEndlessMode), tostring(autoVictoryMode)))
+		step, frames = "auto_terminal_settle", 0
+	elseif step == "auto_terminal_settle" and frames >= 60 then
+		assert(menu.getOriginiteAmount() == terminalBalance and #sentCheckpoints == 2,
+			"terminal reward or checkpoint repeated")
+		print("SLOTBOUND_AUTO_TERMINAL_STABLE")
+		step, frames = "done", 0
 	elseif step == "battle" and waveCheckpointMode and waveOutcome and waveOutcome.waveId == 2 then
 		assert(wave2SettlementCount == 1 and wave2Settlement, "wave 2 settlement was not recorded once")
 		step, frames = "wave2_settle", 0

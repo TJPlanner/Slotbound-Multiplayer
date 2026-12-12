@@ -147,9 +147,16 @@ The `--solo-pas-writable` build is an incomplete integration artifact. It
 requires PAS read and write capabilities and sends whole-save wave checkpoints
 asynchronously; gameplay does not wait for acknowledgement. Returning to the
 menu reloads the last accepted checkpoint and replays the current wave.
-Queued means local acceptance, not cloud synchronization. Do not deploy this
-artifact until terminal outcomes, later-wave choices and real Shell persistence
-have been fully verified.
+Queued means local acceptance, not cloud synchronization. Reset Save Data is
+disabled in this build until its asynchronous reset flow is implemented. Do
+not deploy this artifact until terminal outcomes, later-wave choices and real
+Shell persistence have been fully verified.
+
+The writable smoke fixture tests campaign and Endless defeats with weakened
+defenses and a campaign victory using a seeded final-wave number. The battle
+simulation resolves each outcome; tests check terminal slots, settled rewards,
+other slots and reload. These fixtures do not verify a naturally played full
+campaign or actual Shell persistence.
 
 This test-only artifact supplies empty, valid, invalid, missing and malformed
 startup responses, including failed handoff and read, through an ephemeral filesystem handoff. Lua consumes the

@@ -10,6 +10,7 @@ export function createCheckpointStorage(storage) {
   let pending = 0;
   let conflicted = false;
   let unknownOutcome = false;
+  let blocked = false;
 
   function requireReady() {
     if (state !== "ready") throw new Error("CHECKPOINT_STARTUP_REQUIRED");
@@ -44,6 +45,7 @@ export function createCheckpointStorage(storage) {
   function requireWritable() {
     if (unknownOutcome) throw new Error("CHECKPOINT_UNKNOWN_OUTCOME");
     if (conflicted) throw new Error("CHECKPOINT_CONFLICT");
+    if (blocked) throw new Error("CHECKPOINT_WRITE_BLOCKED");
   }
 
   function reportFailure(error) {
@@ -84,5 +86,5 @@ export function createCheckpointStorage(storage) {
     return storage.flush();
   }
 
-  return { load, save, flush, conflict };
+  return { load, save, flush, conflict, block() { blocked = true; } };
 }
