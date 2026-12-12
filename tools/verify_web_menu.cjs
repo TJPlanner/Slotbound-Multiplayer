@@ -67,6 +67,7 @@ function serve(request, response, directory = output) {
           },
         });
         window.notifyConflict = () => bridge.notifyProgressSync({ slotId: "auto", status: "conflict" });
+        window.notifySyncError = () => bridge.notifyProgressSync({ slotId: "auto", status: "error" });
         bridge.start(); frame.src = "http://localhost:${port}/index.html";
         </script>`);
       return;
@@ -435,7 +436,7 @@ async function verifyHostCheckpoint(page, frame, observed, index) {
     Module.FS_createDataFile(dir, "slotbound-host-checkpoint", new Uint8Array(data), true, true);
   }, { data: [...bytes], dir: root });
   const verified = waitForObserved(page, observed, `SLOTBOUND_WRITE_HOST_BYTES_OK ${index + 1}`);
-  await page.keyboard.press(index === 0 ? "F10" : "F11");
+  await page.keyboard.press(index === 0 ? "F10" : index === 1 ? "F11" : "F12");
   await verified;
 }
 
@@ -544,7 +545,7 @@ if (runtimeStartup) test("writable PAS bridge startup and handoff", { timeout: 2
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  for (const item of [{ write: false }, { write: true }, { write: true, writeFailure: true }, { write: true, timeout: true }, { write: true, conflict: true }]) {
+  for (const item of [{ write: false }, { write: true }, { write: true, writeFailure: true }, { write: true, timeout: true }, { write: true, conflict: true }, { write: true, syncError: true }]) {
     const page = await browser.newPage();
     try {
       await page.addInitScript((data) => {
@@ -569,9 +570,13 @@ if (runtimeStartup) test("writable PAS bridge startup and handoff", { timeout: 2
       assert.match(await status.textContent(), /pending/);
       const payload = await page.evaluate(() => window.hostWrites[0].data.payload);
       assert.match(gunzipSync(Buffer.from(payload, "base64")).toString(), /originite.*123/);
+      if (item.syncError) {
+        await page.evaluate(() => window.notifySyncError());
+        await status.filter({ hasText: "error" }).waitFor();
+      }
       if (item.conflict) {
         await page.evaluate(() => window.notifyConflict());
-        await status.filter({ hasText: "error" }).waitFor();
+        await status.filter({ hasText: "conflict" }).waitFor();
         await page.evaluate(() => window.releaseWrite1());
         await page.waitForFunction(() => window.hostCompleted.includes(1));
         await page.keyboard.press("F5");
@@ -599,7 +604,8 @@ if (runtimeStartup) test("writable PAS bridge startup and handoff", { timeout: 2
 });
 
 if (runtimeStartup) test("automatic PAS wave checkpoint", { timeout: 300000 }, async (t) => {
-  const server = createServer((request, response) => serve(request, response, "web-solo-pas-write-smoke"));
+  const directory = process.env.SLOTBOUND_WRITABLE_SMOKE === "1" ? "web-solo-pas-writable-smoke" : "web-solo-pas-write-smoke";
+  const server = createServer((request, response) => serve(request, response, directory));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -617,25 +623,132 @@ if (runtimeStartup) test("automatic PAS wave checkpoint", { timeout: 300000 }, a
   const frame = page.frames().find((entry) => entry.url().includes("/index.html"));
   await waitForObserved(page, observed, "SLOTBOUND_WEB_GUIDED_PLAY ");
   await frame.locator("#canvas").click({ position: { x: 10, y: 10 } });
-  await page.keyboard.press("F6");
+  await page.keyboard.press(process.env.SLOTBOUND_ENDLESS_SMOKE === "1" ? "F3" : "F6");
   await page.waitForFunction(() => window.hostWrites.length === 1 && typeof window.releaseWrite1 === "function", null, { timeout: 120000 });
   assert.match(await page.frameLocator("iframe").getByRole("status").textContent(), /1 pending/);
   await page.evaluate(() => window.releaseWrite1());
   await page.frameLocator("iframe").getByRole("status").filter({ hasText: "1 queued" }).waitFor();
   await waitForObserved(page, observed, "SLOTBOUND_AUTO_MIDWAVE_SAVE", 180000);
+  const endless = process.env.SLOTBOUND_ENDLESS_SMOKE === "1";
+  if (endless) {
+    await page.waitForFunction(() => window.hostWrites.length === 2 && typeof window.releaseWrite2 === "function", null, { timeout: 180000 });
+    await page.evaluate(() => window.releaseWrite2());
+  }
   try { await waitForObserved(page, observed, "SLOTBOUND_AUTO_ADVANCED", 180000); }
   catch (error) { throw new Error(`${error.message}; ${observed.filter(line => line.startsWith("SLOTBOUND_") || line.startsWith("pageerror:")).slice(-20).join(" | ")}`); }
   await page.waitForFunction(() => window.hostWrites.length === 2 && typeof window.releaseWrite2 === "function");
   const status = page.frameLocator("iframe").getByRole("status");
-  assert.match(await status.textContent(), /2 pending/);
+  if (!endless) assert.match(await status.textContent(), /2 pending/);
   assert.ok(observed.includes("SLOTBOUND_AUTO_CAPTURE 1 wave=1"));
   assert.ok(observed.includes("SLOTBOUND_AUTO_CAPTURE 2 wave=2"));
-  await page.evaluate(() => window.releaseWrite2());
+  if (!endless) await page.evaluate(() => window.releaseWrite2());
   await status.filter({ hasText: "2 synced" }).waitFor();
   for (let i = 0; i < 2; i++) await verifyHostCheckpoint(page, frame, observed, i);
   await page.waitForTimeout(500);
   assert.equal(await page.evaluate(() => window.writeCount), 2);
   assert.ok(!observed.some((line) => line.startsWith("SLOTBOUND_WEB_ERROR") || line.startsWith("pageerror:")), observed.slice(-15).join(" | "));
+});
+
+if (runtimeStartup) test("writable PAS forfeit checkpoint", { timeout: 300000 }, async (t) => {
+  const server = createServer((request, response) => serve(request, response, "web-solo-pas-writable-smoke"));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+  t.after(() => page.close());
+  await page.addInitScript(() => { window.caseData = { write: true, saved: null }; });
+  const observed = [];
+  page.on("console", (message) => observed.push(message.text()));
+  page.on("pageerror", (error) => observed.push(`pageerror: ${error.message}`));
+  await page.goto(`http://127.0.0.1:${server.address().port}`, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => window.readCount === 1);
+  await page.evaluate(() => window.releaseRead());
+  await page.waitForFunction(() => window.readyCount === 1, null, { timeout: 120000 });
+  const frame = page.frames().find((entry) => entry.url().includes("/index.html"));
+  await waitForObserved(page, observed, "SLOTBOUND_WEB_GUIDED_PLAY ");
+  await frame.locator("#canvas").click({ position: { x: 10, y: 10 } });
+  await page.keyboard.press("F4");
+  for (let i = 1; i <= 3; i++) {
+    await page.waitForFunction((index) => typeof window["releaseWrite" + index] === "function", i, { timeout: 180000 });
+    await page.evaluate((index) => window["releaseWrite" + index](), i);
+  }
+  await waitForObserved(page, observed, "SLOTBOUND_AUTO_FORFEIT", 180000);
+  await page.frameLocator("iframe").getByRole("status").filter({ hasText: "3 synced" }).waitFor();
+  await verifyHostCheckpoint(page, frame, observed, 2);
+  assert.equal(await page.evaluate(() => window.writeCount), 3);
+  assert.ok(!observed.some((line) => line.startsWith("SLOTBOUND_WEB_ERROR") || line.startsWith("pageerror:")));
+  await page.evaluate(() => {
+    const saved = window.hostWrites[2];
+    window.caseData.retrySaved = { slotId: saved.slotId, schemaVersion: saved.schemaVersion, data: saved.data };
+  });
+  await frame.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = location.href;
+    link.rel = "noreferrer";
+    document.body.append(link);
+    link.click();
+  });
+  await page.waitForFunction(() => window.readCount === 2, null, { timeout: 30000 });
+  const restored = page.waitForEvent("console", {
+    predicate: (message) => message.text() === "SLOTBOUND_PAS_RETURN_LOADED 0",
+    timeout: 120000,
+  });
+  await page.evaluate(() => window.releaseRead());
+  await restored;
+  assert.equal(await page.evaluate(() => window.writeCount), 3);
+});
+
+if (runtimeStartup) test("writable PAS return restores checkpoint", { timeout: 300000 }, async (t) => {
+  const server = createServer((request, response) => serve(request, response, "web-solo-pas-writable-smoke"));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+  t.after(() => page.close());
+  await page.addInitScript(() => { window.caseData = { write: true, saved: null }; });
+  const observed = [];
+  page.on("console", (message) => observed.push(message.text()));
+  await page.goto(`http://127.0.0.1:${server.address().port}`, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => window.readCount === 1);
+  await page.evaluate(() => window.releaseRead());
+  await page.waitForFunction(() => window.readyCount === 1, null, { timeout: 120000 });
+  const frame = page.frames().find((entry) => entry.url().includes("/index.html"));
+  const canvas = frame.locator("#canvas");
+  await waitForObserved(page, observed, "SLOTBOUND_WEB_GUIDED_PLAY ");
+  await canvas.click({ position: { x: 10, y: 10 } });
+  await page.keyboard.press("F2");
+  for (let i = 1; i <= 2; i++) {
+    await page.waitForFunction((index) => typeof window["releaseWrite" + index] === "function", i, { timeout: 180000 });
+    await page.evaluate((index) => window["releaseWrite" + index](), i);
+  }
+  await page.frameLocator("iframe").getByRole("status").filter({ hasText: "2 synced" }).waitFor();
+  await page.evaluate(() => {
+    const saved = window.hostWrites[1];
+    window.caseData.retrySaved = { slotId: saved.slotId, schemaVersion: saved.schemaVersion, data: saved.data };
+  });
+  async function observedSignal(prefix) {
+    await waitForObserved(page, observed, prefix, 180000);
+    return observed.find((line) => line.startsWith(prefix));
+  }
+  await click(canvas, await observedSignal("SLOTBOUND_WEB_PAUSE_BUTTON "));
+  await click(canvas, await observedSignal("SLOTBOUND_WEB_TO_MENU "), true);
+  const cancel = await observedSignal("SLOTBOUND_WEB_CANCEL ");
+  const nextMenu = page.waitForEvent("console", {
+    predicate: (message) => message.text().startsWith("SLOTBOUND_WEB_TO_MENU "),
+    timeout: 30000,
+  });
+  await click(canvas, cancel);
+  await click(canvas, (await nextMenu).text(), true);
+  await click(canvas, await observedSignal("SLOTBOUND_WEB_CONFIRM "));
+  await page.waitForFunction(() => window.readCount === 2, null, { timeout: 30000 });
+  await page.evaluate(() => window.releaseRead());
+  try { await waitForObserved(page, observed, "SLOTBOUND_PAS_RETURN_LOADED 2"); }
+  catch (error) {
+    throw new Error(`${error.message}; ${observed.filter(line => line.startsWith("SLOTBOUND_")).slice(-20).join(" | ")}`);
+  }
+  assert.equal(await page.evaluate(() => window.writeCount), 2);
 });
 
 if (startupSmoke) test("browser native startup restore", { timeout: 300000 }, async (t) => {

@@ -9186,9 +9186,10 @@ function love.load(a1)
 
 		if battlefield and battlefield.gameOver then
 			__slotSettleRunOriginite()
+			__slotSavePasTerminal()
 		end
-		if webMenu.writeSmoke and __slotAutoPasWaveActive and victory and id == 1
-			and battlefield.stage == 1 and not battlefield.gameOver and not battlefield.gameClear then
+		if __slotAutoPasWaveActive and not battlefield.gameOver and not battlefield.gameClear
+			and (webMenu.writable or webMenu.writeSmoke and victory and id == 1 and battlefield.stage == 1) then
 			s11({ webCheckpointTracer = true })
 		end
 	end
@@ -10994,9 +10995,10 @@ function restartGameSession(snapshot)
 
 		if battlefield and battlefield.gameOver then
 			__slotSettleRunOriginite()
+			__slotSavePasTerminal()
 		end
-		if webMenu.writeSmoke and __slotAutoPasWaveActive and victory and id == 1
-			and battlefield.stage == 1 and not battlefield.gameOver and not battlefield.gameClear then
+		if __slotAutoPasWaveActive and not battlefield.gameOver and not battlefield.gameClear
+			and (webMenu.writable or webMenu.writeSmoke and victory and id == 1 and battlefield.stage == 1) then
 			s11({ webCheckpointTracer = true })
 		end
 	end
@@ -11920,7 +11922,8 @@ end
 
 function beginRunFromMenuSelection(a1, a2, a3, a4, a5)
 	local stage = math.max(1, math.floor(tonumber(a1 or 1) or 1))
-	__slotAutoPasWaveActive = webMenu.writeSmoke and __slotAutoPasWaveTracer and stage == 1 and not a3 and not a5
+	__slotAutoPasWaveActive = webMenu.writable
+		or webMenu.writeSmoke and __slotAutoPasWaveTracer and stage == 1 and not a3 and not a5
 	local v1 = a3 and RunSaveSlots and RunSaveSlots[stage] or nil
 
 	if a5 then
@@ -11973,7 +11976,7 @@ function beginRunFromMenuSelection(a1, a2, a3, a4, a5)
 	if s11 then
 		s11({
 			captureRun = false,
-			webCheckpointTracer = __slotAutoPasWaveActive
+			webCheckpointTracer = __slotAutoPasWaveActive and (not webMenu.writable or not v1)
 		})
 	end
 
@@ -13426,6 +13429,16 @@ function __slotSettleRunOriginite(a1)
 	return originitePending
 end
 
+function __slotSavePasTerminal()
+	if not webMenu.writable or not __slotAutoPasWaveActive or not battlefield
+		or not battlefield.gameOver or battlefield._pasTerminalCaptured then
+		return
+	end
+	battlefield._pasTerminalCaptured = true
+	clearRunSaveForStage(battlefield.stage or battlefield.currentStage or CurrentStage or 1)
+	s11({ captureRun = false, webCheckpointTracer = true })
+end
+
 function __slotSettleSlotOriginite(a1)
 	require("src.game.stone").carryFromSnapshot(a1)
 
@@ -13610,6 +13623,7 @@ function __slotForfeitRun()
 
 	clearRunSaveForStage(stage)
 	__slotSettleRunOriginite()
+	__slotSavePasTerminal()
 
 	if s11 then
 		pcall(s11, {
@@ -16294,6 +16308,9 @@ local function fn97()
 	local okSave, Save = pcall(require, "src.save")
 
 	if not okSave or not Save or not Save.save then
+		if webMenu.writable and type(a1) == "table" and a1.webCheckpointTracer then
+			print("SLOTBOUND_PAS_SAVE_ERROR")
+		end
 		return false
 	end
 
@@ -26584,8 +26601,12 @@ function love.draw()
 end
 
 function s11(a1)
-	if type(a1) ~= "table" or a1.captureRun ~= false then
-		captureRunSaveForCurrentStage()
+	if (not webMenu.writable or type(a1) == "table" and a1.webCheckpointTracer == true)
+		and (type(a1) ~= "table" or a1.captureRun ~= false) then
+		if not captureRunSaveForCurrentStage() and webMenu.writable then
+			print("SLOTBOUND_PAS_SAVE_ERROR")
+			return false
+		end
 	end
 
 	local okSave, Save = pcall(require, "src.save")
@@ -26625,8 +26646,11 @@ function s11(a1)
 
 	v1.achievements = require("src.game.achievements").fromProgress(v1)
 
-	local ok, res = pcall(Save.save, v1, webMenu.writeSmoke and type(a1) == "table" and a1.webCheckpointTracer == true)
+	local ok, res = pcall(Save.save, v1, (webMenu.writeSmoke or webMenu.writable) and type(a1) == "table" and a1.webCheckpointTracer == true)
 
+	if not ok and webMenu.writable and type(a1) == "table" and a1.webCheckpointTracer then
+		print("SLOTBOUND_PAS_SAVE_ERROR")
+	end
 	return ok and res == true
 end
 
@@ -31512,7 +31536,8 @@ function love.update(a1)
 						restartGameSession()
 						captureRunSaveForCurrentStage()
 						s11({
-							captureRun = false
+							captureRun = false,
+							webCheckpointTracer = webMenu.writable
 						})
 
 						if Tutorial and Tutorial.beginForRun then
@@ -31776,6 +31801,7 @@ function love.update(a1)
 
 			if battlefield.gameOver then
 				__slotSettleRunOriginite()
+				__slotSavePasTerminal()
 			end
 		end
 	end
@@ -33096,6 +33122,10 @@ function love.mousepressed(a1, a2, a3)
 			elseif restartConfirm.action == "forfeit" then
 				__slotForfeitRun()
 			elseif restartConfirm.action == "mainmenu" then
+				if webMenu.writable then
+					print("SLOTBOUND_PAS_RETURN_TO_MENU")
+					return
+				end
 				s11()
 
 				if Tutorial and Tutorial.stop then
@@ -33120,7 +33150,8 @@ function love.mousepressed(a1, a2, a3)
 					restartGameSession()
 					captureRunSaveForCurrentStage()
 					s11({
-						captureRun = false
+						captureRun = false,
+						webCheckpointTracer = webMenu.writable
 					})
 
 					if Tutorial and Tutorial.beginForRun then

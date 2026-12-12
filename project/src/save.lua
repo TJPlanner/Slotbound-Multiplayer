@@ -870,12 +870,14 @@ function M.save(a1, writeTracer)
 	local v1 = fn2()
 
 	if not fn16(a1) or not SafeLuaTable.validate(a1) then
+		if webMenu.writable and writeTracer then print("SLOTBOUND_PAS_SAVE_ERROR") end
 		return false
 	end
 
 	local v2 = "return " .. M.serialize(a1)
 
 	if #v2 > s7 then
+		if webMenu.writable and writeTracer then print("SLOTBOUND_PAS_SAVE_ERROR") end
 		return false
 	end
 	if webMenu.writeSmoke or webMenu.writable then

@@ -73,14 +73,17 @@ function createSaveReceiver() {
       show();
     }, (error) => {
       const unknown = error?.message === "CHECKPOINT_UNKNOWN_OUTCOME";
-      states.set(sequence, unknown ? "unknown-outcome" : "error");
+      const conflict = error?.code === "SAVE_CONFLICT" || error?.message === "CHECKPOINT_CONFLICT";
+      states.set(sequence, unknown ? "unknown-outcome" : conflict ? "conflict" : "error");
       if (unknown) { blocked = true; fatal = "unknown-outcome"; }
+      if (conflict) { blocked = true; fatal = "conflict"; }
       show();
     }).finally(() => { pending--; });
   }
   return {
     ready(value) { adapter = value; },
-    conflict() { blocked = true; fatal = "error"; if (adapter) adapter.conflict(); show(); },
+    conflict() { blocked = true; fatal = "conflict"; if (adapter) adapter.conflict(); show(); },
+    syncError() { fatal = "error"; show(); },
     receive(message) {
       return routeSaveFrame(message, begin, chunk, end, reject);
     },
@@ -131,6 +134,15 @@ function startNative(bytes) {
     const previous = Module.print || console.log.bind(console);
     Module.print = (message) => {
       if (saves.receive(message)) return;
+      if (message === "SLOTBOUND_PAS_RETURN_TO_MENU" && window.slotboundPasWritable) {
+        const link = document.createElement("a");
+        link.href = location.href;
+        link.rel = "noreferrer";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        return;
+      }
       if (message === "SLOTBOUND_PAS_STARTUP_REJECTED" || message.startsWith("SLOTBOUND_WEB_ERROR")) {
         if (message === "SLOTBOUND_PAS_STARTUP_REJECTED") previous(message);
         fail();
@@ -187,6 +199,7 @@ async function startup() {
       client.storage.onSyncStatusChanged((event) => {
         if (event.slotId === "auto" && (event.status === "conflict" || event.status === "migration-required"))
           saves.conflict();
+        else if (event.slotId === "auto" && event.status === "error") saves.syncError();
       });
       saves.ready(checkpoint);
     }

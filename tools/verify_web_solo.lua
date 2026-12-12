@@ -1,4 +1,5 @@
 local writeSmoke = love.filesystem.getInfo("web-pas-write-smoke.flag", "file") ~= nil
+	or love.filesystem.getInfo("web-pas-writable-smoke.flag", "file") ~= nil
 if love.filesystem.getInfo("web-pas-runtime.flag", "file") and not writeSmoke then
 	local update = love.update
 	local keypressed = love.keypressed
@@ -49,7 +50,7 @@ local beforeCoins, beforeSpins, beforeRoster
 local startCheckpointRequested = false
 local sizeMatrixMode = false
 local waveCheckpointMode = false
-local autoPasMode, autoMidwaveSaved = false, false
+local autoPasMode, autoMidwaveSaved, autoForfeitMode, autoEndlessMode, autoReturnMode = false, false, false, false, false
 local waveOtherCampaign, waveOtherEndless, waveRestoreCoins, waveRestoreJungsu
 local wave2Settlement, wave2SettlementCount = nil, 0
 local captureWaveCallback, waveCallbackSource, waveCallbackState
@@ -63,8 +64,8 @@ local mode = require("src.ui.flow").mode_select
 local guided = "play"
 local originalKeypressed = love.keypressed
 function love.keypressed(key, ...)
-	if (key == "f10" or key == "f11") and writeSmoke then
-		local index = key == "f10" and 1 or 2
+	if (key == "f10" or key == "f11" or key == "f12") and writeSmoke then
+		local index = key == "f10" and 1 or key == "f11" and 2 or 3
 		local bytes = assert(love.filesystem.read("slotbound-host-checkpoint"))
 		assert(bytes == sentCheckpoints[index], "host checkpoint bytes differ from native save")
 		print(("SLOTBOUND_WRITE_HOST_BYTES_OK %d"):format(index))
@@ -79,19 +80,26 @@ function love.keypressed(key, ...)
 		waveCheckpointMode, startCheckpointRequested = true, true
 		return
 	end
-	if key == "f6" and writeSmoke and step == "menu" and guided == "mode" then
+	if (key == "f6" or key == "f4" or key == "f3" or key == "f2") and writeSmoke and step == "menu" and guided == "mode" then
 		autoPasMode, __slotAutoPasWaveTracer, startCheckpointRequested = true, true, true
+		autoForfeitMode = key == "f4"
+		autoEndlessMode = key == "f3"
+		autoReturnMode = key == "f2"
 		local save = require("src.save")
 		local original = save.save
 		save.save = function(data, tracer)
 			if tracer then
 				local bytes = "return " .. save.serialize(data)
 				local decoded = assert(require("src.data.safe_lua_table").decode(bytes))
-				local snap = assert(decoded.runSaves[1])
 				local index = #sentCheckpoints + 1
-				assert(index <= 2 and snap.stage == 1 and snap.wave == index, "wrong automatic checkpoint")
+				local snap = autoEndlessMode and decoded.endless.runSaves[1] or decoded.runSaves[1]
+				if index == 3 and autoForfeitMode then
+					assert(snap == nil and battlefield.gameOver, "terminal checkpoint did not clear the run")
+				else
+					assert(index <= 2 and snap and snap.stage == 1 and snap.wave == index, "wrong automatic checkpoint")
+				end
 				sentCheckpoints[index] = bytes
-				print(("SLOTBOUND_AUTO_CAPTURE %d wave=%d"):format(index, snap.wave))
+				print(("SLOTBOUND_AUTO_CAPTURE %d wave=%d"):format(index, snap and snap.wave or 0))
 			end
 			return original(data, tracer)
 		end
@@ -439,7 +447,7 @@ local function startRun()
 	love.math.setRandomSeed(2226700)
 	math.randomseed(2226700)
 	ui.menuSettings.tutorialEnabled = false
-	beginRunFromMenuSelection(1, 1, false, "nudge", false)
+	beginRunFromMenuSelection(1, 1, false, "nudge", autoEndlessMode)
 	assert(phase == "spin" and battlefield.mode == "spin" and battlefield.stage == 1, "solo run did not start")
 	step, frames = "spin", 0
 end
@@ -865,7 +873,10 @@ local function observeBetweenPause()
 	elseif (pauseStage == "confirm_cancel" or pauseStage == "confirm_yes") and confirm and confirm.active
 		and confirm.action == "mainmenu" and confirm.rectNo and confirm.rectYes
 		and math.abs(confirm.y - confirm.targetY) < 2 then
-		assert(confirm.prompt == "Return to main menu? Progress will not be saved.", "no-save warning missing")
+		local expected = webMenu.writable
+			and "Return to the latest saved wave? This wave and recent progress will be replayed."
+			or "Return to main menu? Progress will not be saved."
+		assert(confirm.prompt == expected, "return warning missing")
 		signalRect(pauseStage == "confirm_cancel" and "SLOTBOUND_WEB_CANCEL" or "SLOTBOUND_WEB_CONFIRM", pauseStage == "confirm_cancel" and confirm.rectNo or confirm.rectYes)
 		pauseStage = pauseStage == "confirm_cancel" and "cancelled" or "returned"
 	elseif pauseStage == "cancelled" and confirm and not confirm.active then
@@ -927,6 +938,11 @@ function love.update(dt)
 		local slot = RunSaveSlots[2]
 		print(("SLOTBOUND_PAS_STARTUP_LOADED unlock=%s slot=%s wave=%s"):format(
 			tostring(unlocked), tostring(slot ~= nil), tostring(slot and slot.wave or 0)))
+		startupReported = true
+	end
+	if love.filesystem.getInfo("web-pas-writable-smoke.flag", "file") and step == "menu" and not startupReported then
+		local saved = RunSaveSlots[1]
+		print(("SLOTBOUND_PAS_RETURN_LOADED %d"):format(saved and saved.wave or 0))
 		startupReported = true
 	end
 	frames = frames + 1
@@ -1038,8 +1054,15 @@ function love.update(dt)
 			assert(not saveRunFunction()(), "wave-2 save unexpectedly acknowledged")
 			assert(#sentCheckpoints == 2, "wave-2 save emitted a checkpoint")
 			print("SLOTBOUND_AUTO_ADVANCED")
-			step, frames = "done", 0
+			step, frames = autoForfeitMode and "auto_forfeit_wait" or autoReturnMode and "auto_return_wait" or "done", 0
 		end
+	elseif step == "auto_return_wait" and __slotCanStartBattleNow() then
+		step, pauseStage, frames = "between", "between", 0
+	elseif step == "auto_forfeit_wait" and __slotForfeitAvailable() then
+		assert(__slotForfeitRun(), "forfeit failed")
+		assert(#sentCheckpoints == 3, "terminal checkpoint not emitted")
+		print("SLOTBOUND_AUTO_FORFEIT")
+		step, frames = "done", 0
 	elseif step == "wave2_wait" and frames >= 45 then
 		assert(coins == waveRestoreCoins and jungsu == waveRestoreJungsu, "previous wave rewards repeated")
 		love.keypressed("space")

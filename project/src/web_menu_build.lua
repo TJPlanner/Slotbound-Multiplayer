@@ -89,6 +89,9 @@ function M.drawPause(rect, ui, language)
 end
 
 function M.returnWarning(language, lang)
+	if writable then
+		return "Return to the latest saved wave? This wave and recent progress will be replayed."
+	end
 	local key = "pause_mainmenu_confirm_web"
 	local text = language.getText(key, lang or "en")
 	return text == key and language.getText(key, "en") or text

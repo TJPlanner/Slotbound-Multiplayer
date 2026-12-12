@@ -46,7 +46,7 @@ def read_sdk(tarball):
     return package
 
 
-def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_smoke=False, writable=False):
+def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_smoke=False, writable=False, writable_smoke=False):
     project = ROOT / "project"
     archive = io.BytesIO()
     with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=1) as game:
@@ -77,6 +77,8 @@ def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_sm
             game.writestr("web-pas-write-smoke.flag", "test-only\n")
         if writable:
             game.writestr("web-pas-writable.flag", "integration-in-progress\n")
+        if writable_smoke:
+            game.writestr("web-pas-writable-smoke.flag", "test-only\n")
     return archive.getvalue()
 
 
@@ -93,8 +95,8 @@ def render(template, values):
     return template
 
 
-def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, write_smoke=False, writable=False):
-    output = DIST.with_name("web-solo-pas-writable" if writable else "web-solo-pas-write-smoke" if write_smoke else "web-solo-pas-runtime" if sdk else "web-solo-pas-startup-smoke" if startup_smoke else
+def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, write_smoke=False, writable=False, writable_smoke=False):
+    output = DIST.with_name("web-solo-pas-writable-smoke" if writable_smoke else "web-solo-pas-writable" if writable else "web-solo-pas-write-smoke" if write_smoke else "web-solo-pas-runtime" if sdk else "web-solo-pas-startup-smoke" if startup_smoke else
                             "web-solo-smoke" if smoke else "web-solo") if solo else DIST
     title = "Slotbound - Solo Preview" if solo else "Slotbound - Menu Preview"
     notice = "Local solo preview. Saves are disabled." if solo else "Menu preview only. Gameplay is disabled."
@@ -240,10 +242,12 @@ if __name__ == "__main__":
     mode.add_argument("--solo-pas-runtime", action="store_true", help="Build read-only PAS startup artifact")
     mode.add_argument("--solo-pas-write-smoke", action="store_true", help="Build test-only PAS write tracer")
     mode.add_argument("--solo-pas-writable", action="store_true", help="Build incomplete writable PAS integration")
+    mode.add_argument("--solo-pas-writable-smoke", action="store_true", help="Build test-only writable PAS gameplay tracer")
     args = parser.parse_args()
-    solo = args.solo or args.solo_smoke or args.solo_pas_startup_smoke or args.solo_pas_runtime or args.solo_pas_write_smoke or args.solo_pas_writable
+    writable = args.solo_pas_writable or args.solo_pas_writable_smoke
+    solo = args.solo or args.solo_smoke or args.solo_pas_startup_smoke or args.solo_pas_runtime or args.solo_pas_write_smoke or writable
     smoke = args.solo_smoke or args.solo_pas_startup_smoke
-    runtime = args.solo_pas_runtime or args.solo_pas_write_smoke or args.solo_pas_writable
+    runtime = args.solo_pas_runtime or args.solo_pas_write_smoke or writable
     sdk = read_sdk(args.sdk_tarball) if runtime else None
-    build_preview(read_runtime(args.runtime_tarball), build_game(solo, smoke, args.solo_pas_startup_smoke, runtime, args.solo_pas_write_smoke, args.solo_pas_writable),
-                  solo, smoke, args.solo_pas_startup_smoke, sdk, args.solo_pas_write_smoke, args.solo_pas_writable)
+    build_preview(read_runtime(args.runtime_tarball), build_game(solo, smoke, args.solo_pas_startup_smoke, runtime, args.solo_pas_write_smoke, writable, args.solo_pas_writable_smoke),
+                  solo, smoke, args.solo_pas_startup_smoke, sdk, args.solo_pas_write_smoke, writable, args.solo_pas_writable_smoke)
