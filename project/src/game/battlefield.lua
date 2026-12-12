@@ -17,6 +17,12 @@ local Skill = require("src.data.skill")
 local Cores = require("src.game.cores")
 local BossSkill = require("src.game.bossSkill")
 
+local function callWaveEnd(callback, result)
+	if not pcall(callback, result) and require("src.web_menu_build").writable then
+		print("SLOTBOUND_PAS_SAVE_ERROR")
+	end
+end
+
 function __slotOpenClassSelection(a1, a2)
 	if not a1 then
 		return nil
@@ -30741,7 +30747,7 @@ function M.new(a1)
 					sandboxPermanentDeaths = v16
 				}
 
-				pcall(bf2.onWaveEnd, v17)
+				callWaveEnd(bf2.onWaveEnd, v17)
 			end
 
 			bf2.allies = {}
@@ -30862,7 +30868,7 @@ function M.new(a1)
 				baseLeft = baseHP
 			}
 
-			pcall(bf2.onWaveEnd, v35)
+			callWaveEnd(bf2.onWaveEnd, v35)
 		end
 
 		bf2.allies = {}

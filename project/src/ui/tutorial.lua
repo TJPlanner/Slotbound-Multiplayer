@@ -4,6 +4,7 @@ end
 
 local M = {}
 local Language = require("src.data.language")
+local inspectMouseIcon = require("src.web_menu_build").enabled and "mouseLeft" or "mouseRight"
 
 local function fn1()
 	local gController = rawget(_G, "Controller")
@@ -3205,7 +3206,7 @@ local function fn66(ui, a1)
 					text = fn2("mouse_prefix")
 				},
 				{
-					icon = "mouseRight"
+					icon = inspectMouseIcon
 				},
 				{
 					text = fn2("with_particle")
@@ -3250,7 +3251,7 @@ local function fn66(ui, a1)
 					text = fn2("mouse_prefix")
 				},
 				{
-					icon = "mouseRight"
+					icon = inspectMouseIcon
 				},
 				{
 					text = fn2("with_particle")

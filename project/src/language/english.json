@@ -1107,6 +1107,7 @@
   "stone_bought_card_desc": "Bought at the Stone Stand. Use it to start this card's goal.",
   "pause_restart_confirm": "Restart the game?",
   "pause_mainmenu_confirm": "Return to main menu?",
+  "pause_mainmenu_confirm_web": "Return to main menu? Progress will not be saved.",
   "pause_forfeit_confirm": "Give up this run?",
   "pause_yes": "Yes",
   "pause_no": "No",
