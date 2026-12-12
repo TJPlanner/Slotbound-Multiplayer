@@ -38,6 +38,10 @@ local sentCheckpoints = {}
 local beforeCoins, beforeSpins, beforeRoster
 local startCheckpointRequested = false
 local sizeMatrixMode = false
+local waveCheckpointMode = false
+local waveOtherCampaign, waveOtherEndless, waveRestoreCoins, waveRestoreJungsu
+local wave2Settlement, wave2SettlementCount = nil, 0
+local captureWaveCallback, waveCallbackSource, waveCallbackState
 local tutorial = require("src.ui.tutorial")
 local imprint = require("src.ui.imprint")
 local archer
@@ -58,6 +62,10 @@ function love.keypressed(key, ...)
 	if (key == "f8" or key == "f9") and step == "menu" and guided == "mode" then
 		checkpointMode, startCheckpointRequested = true, true
 		sizeMatrixMode = key == "f9"
+		return
+	end
+	if key == "f7" and step == "menu" and guided == "mode" then
+		waveCheckpointMode, startCheckpointRequested = true, true
 		return
 	end
 	return originalKeypressed(key, ...)
@@ -411,9 +419,19 @@ local function startBattle()
 	beforeCoins, beforeSpins = coins, spinsLeft
 	beforeRoster = RunSave.copySerializable(battlefield.rosterSymbols)
 	local originalEnd = battlefield.onWaveEnd
+	waveOutcome = nil
 	battlefield.onWaveEnd = function(result)
 		originalEnd(result)
 		waveOutcome = result
+		if waveCheckpointMode and result.waveId == 1 then
+			waveCallbackSource, waveCallbackState = captureWaveCallback()
+			print(("SLOTBOUND_WAVE_CALLBACK mode=%s snapshot=%d ready=%s"):format(
+				tostring(battlefield.mode), RunSaveSlots[1].wave, tostring(__slotCanStartBattleNow())))
+		end
+		if waveCheckpointMode and result.waveId == 2 then
+			wave2SettlementCount = wave2SettlementCount + 1
+			wave2Settlement = { coins = coins, jungsu = jungsu }
+		end
 	end
 	love.keypressed("return")
 	step, frames = "battle", 0
@@ -462,6 +480,89 @@ local function saveRunFunction()
 		if name == "s11" then return value end
 	end
 	error("native save function missing")
+end
+
+local function pendingPaidSettlement()
+	for i = 1, 200 do
+		local name, value = debug.getupvalue(handleNudgeComplete, i)
+		if not name then break end
+		if name == "s17" then return value end
+	end
+	error("pending paid context unavailable")
+end
+
+captureWaveCallback = function()
+	local save = require("src.save")
+	local original, source = save.save
+	save.save = function(data)
+		source = "return " .. save.serialize(data)
+		return true
+	end
+	assert(saveRunFunction()(), "transition save failed")
+	save.save = original
+	return source, RunSave.copySerializable(collectRunState())
+end
+
+local function verifyWaveState(before, after)
+	for _, field in ipairs({
+		"economy", "hiddenLuck", "winPity", "gradeFloor", "cores", "coreChoice",
+		"inventory", "nudge", "blast", "machine", "endless", "quests", "slot"
+	}) do
+		local difference = firstDifference(before[field], after[field], field, { count = 0 })
+		assert(not difference, "wave boundary restore mismatch: " .. tostring(difference))
+	end
+	assert(not firstDifference(before.campaign.ach, after.campaign.ach, "campaign achievements", { count = 0 }),
+		"campaign achievement state changed")
+	assert(after.campaign.report.resumes == before.campaign.report.resumes + 1,
+		"campaign resume counter mismatch")
+	for _, field in ipairs({
+		"baseHP", "originiteEarnedThisRun", "originitePending", "originiteGateWins",
+		"originiteDefeatShare", "earlyBaseShieldUsed", "comebackGuaranteedSpinUsed",
+		"comebackGuaranteedSpinPending", "rosterSpawnMeta", "bonusEnemies"
+	}) do
+		local difference = firstDifference(before.battlefield[field], after.battlefield[field],
+			"battlefield." .. field, { count = 0 })
+		assert(not difference, "wave boundary battlefield mismatch: " .. tostring(difference))
+	end
+	assert(sameValue(before.battlefield.rosterSymbols, battlefield.rosterSymbols), "wave boundary roster mismatch")
+end
+
+local function verifyWaveBoundary(expectedWave, callbackSource, callbackState)
+	local save = require("src.save")
+	local endless = require("src.game.endless")
+	local originalSave = save.save
+	local source = callbackSource or captureWaveCallback()
+	local decoded = assert(require("src.data.safe_lua_table").decode(source))
+	local snap = assert(decoded.runSaves[1])
+	assert(snap.stage == 1 and snap.wave == expectedWave, "wrong boundary stage/wave")
+	assert(not firstDifference(waveOtherCampaign, decoded.runSaves[2], "campaign", { count = 0 }),
+		"other campaign slot changed")
+	assert(not firstDifference(waveOtherEndless, decoded.endless.runSaves[2], "endless", { count = 0 }),
+		"other endless slot changed")
+	for _, field in ipairs({ "unlockedStages", "unlockedDifficulties", "newStages", "clearedDifficulties" }) do
+		local difference = firstDifference(menu.stageSelect[field], decoded[field], field, { count = 0 })
+		assert(not difference, "wave boundary progression encoding mismatch: " .. tostring(difference))
+	end
+	local legal = __slotCanStartBattleNow()
+	local nudgeAvailable, nudgeReason = inputUpvalue("fn50")(1)
+	assert(not pendingPaidSettlement(), "pending paid settlement at wave boundary")
+	local before = callbackState or RunSave.copySerializable(collectRunState())
+	RunSaveSlots = decoded.runSaves
+	endless.load(decoded.endless)
+	assert(beginRunFromMenuSelection(1, 1, true, "nudge", false), "normal continuation failed")
+	save.save = originalSave
+	verifyWaveState(before, collectRunState())
+	assert(not firstDifference(waveOtherCampaign, RunSaveSlots[2], "campaign", { count = 0 }),
+		"other campaign slot changed after restore")
+	assert(not firstDifference(waveOtherEndless, endless.slot(2), "endless", { count = 0 }),
+		"other endless slot changed after restore")
+	assert(__slotCanStartBattleNow() == legal, "wave boundary legal action mismatch")
+	local restoredNudge, restoredReason = inputUpvalue("fn50")(1)
+	assert(restoredNudge == nudgeAvailable and restoredReason == nudgeReason,
+		"wave boundary nudge availability mismatch")
+	assert(not pendingPaidSettlement(), "pending paid settlement after restore")
+	assert(battlefield.stage == 1 and battlefield.waveId == expectedWave, "restored wave identity mismatch")
+	print("SLOTBOUND_WAVE_BOUNDARY_OK " .. expectedWave)
 end
 
 local function writeCheckpoint()
@@ -807,7 +908,18 @@ function love.update(dt)
 		observeGuided()
 		if startCheckpointRequested then
 			startCheckpointRequested = false
+			if waveCheckpointMode then
+				local save = require("src.save")
+				save.save = function() return true end
+			end
 			startRun()
+			if waveCheckpointMode then
+				waveOtherCampaign = assert(RunSave.make(2, 1, 1, collectRunState()))
+				waveOtherEndless = assert(RunSave.make(2, 2, 1, collectRunState()))
+				RunSaveSlots[2] = waveOtherCampaign
+				require("src.game.endless").setSlot(2, waveOtherEndless)
+				verifyWaveBoundary(1)
+			end
 		end
 		if promptDrawn then
 			step, frames = "prompt", 0
@@ -857,17 +969,24 @@ function love.update(dt)
 	elseif step == "resolve" and frames >= 45 and __slotCanStartBattleNow() then
 		if #battlefield.rosterSymbols > 0 then
 			startBattle()
-			pauseStage = checkpointMode and "settle" or "battle"
+			pauseStage = (checkpointMode or waveCheckpointMode) and "settle" or "battle"
 		else
 			assert(spins < 4, "four spins did not produce a roster")
 			step, frames = "spin", 0
 		end
-	elseif step == "battle" and waveOutcome then
+	elseif step == "battle" and waveCheckpointMode and waveOutcome and waveOutcome.waveId == 2 then
+		assert(wave2SettlementCount == 1 and wave2Settlement, "wave 2 settlement was not recorded once")
+		step, frames = "wave2_settle", 0
+	elseif step == "battle" and waveOutcome and (not waveCheckpointMode or __slotCanStartBattleNow()) then
 		assert(waveOutcome.waveId == 1 and type(waveOutcome.victory) == "boolean", "invalid wave result")
 		assert(waveOutcome.duration > 0 and battlefield.mode ~= "battle", "wave did not settle")
 		print("SLOTBOUND_WEB_SOLO_SETTLED " .. (waveOutcome.victory and "victory" or "defeat"))
 		assert(waveOutcome.victory, "seeded wave did not allow between-battles return")
-		if checkpointMode and writeSmoke then
+		if waveCheckpointMode then
+			verifyWaveBoundary(2, waveCallbackSource, waveCallbackState)
+			waveRestoreCoins, waveRestoreJungsu = coins, jungsu
+			step, frames = "wave2_wait", 0
+		elseif checkpointMode and writeSmoke then
 			step, frames = "done", 0
 		elseif checkpointMode then
 			restoreCheckpoint()
@@ -875,6 +994,22 @@ function love.update(dt)
 		else
 			step, pauseStage, frames = "between", "between", 0
 		end
+	elseif step == "wave2_wait" and frames >= 45 then
+		assert(coins == waveRestoreCoins and jungsu == waveRestoreJungsu, "previous wave rewards repeated")
+		love.keypressed("space")
+		if slot.spin and slot.spin.active then
+			step, frames = "wave2_spin", 0
+		end
+	elseif step == "wave2_spin" and frames >= 45 and __slotCanStartBattleNow() then
+		assert(spinsInWave >= 1 and battlefield.waveId == 2, "resumed wave did not advance")
+		startBattle()
+		pauseStage = "settle"
+	elseif step == "wave2_settle" and frames >= 60 then
+		assert(wave2SettlementCount == 1, "wave 2 settlement callback repeated")
+		assert(coins == wave2Settlement.coins and jungsu == wave2Settlement.jungsu,
+			"wave 2 balances changed after settlement")
+		print("SLOTBOUND_WAVE_TRANSITION_OK")
+		step, frames = "done", 0
 	elseif step ~= "done" and frames > 1800 then
 		error("solo smoke stalled during " .. step)
 	end

@@ -619,6 +619,39 @@ function canonicalJson(value) {
   return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
 }
 
+if (soloSmoke) test("wave-start checkpoint", { timeout: 240000 }, async (t) => {
+  const server = createServer((request, response) => serve(request, response));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.text().startsWith("SLOTBOUND_")) t.diagnostic(message.text());
+    if (message.type() === "error" || message.text().startsWith("SLOTBOUND_WEB_ERROR")) errors.push(message.text());
+  });
+  const signal = (prefix) => page.waitForEvent("console", {
+    predicate: (message) => message.text().startsWith(prefix) || message.text().startsWith("SLOTBOUND_WEB_ERROR"),
+    timeout: 210000,
+  }).then((message) => {
+    assert.ok(message.text().startsWith(prefix), message.text());
+    return message.text();
+  });
+  const ready = signal("SLOTBOUND_WEB_GUIDED_PLAY ");
+  await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await ready;
+  const first = signal("SLOTBOUND_WAVE_BOUNDARY_OK 1");
+  const transition = signal("SLOTBOUND_WAVE_TRANSITION_OK");
+  transition.catch(() => {});
+  await page.frameLocator("iframe").locator("#canvas").click({ position: { x: 10, y: 10 } });
+  await page.keyboard.press("F7");
+  await first;
+  await transition;
+  assert.deepEqual(errors, []);
+});
+
 if (soloSmoke) test("native checkpoint round trip", { timeout: 240000 }, async (t) => {
   const server = createServer((request, response) => serve(request, response));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
