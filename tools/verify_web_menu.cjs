@@ -66,6 +66,7 @@ function serve(request, response, directory = output) {
             return window.readCount === 1 ? window.caseData.saved : window.caseData.retrySaved;
           },
         });
+        window.notifyConflict = () => bridge.notifyProgressSync({ slotId: "auto", status: "conflict" });
         bridge.start(); frame.src = "http://localhost:${port}/index.html";
         </script>`);
       return;
@@ -543,10 +544,13 @@ if (runtimeStartup) test("writable PAS bridge startup and handoff", { timeout: 2
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  for (const item of [{ write: false }, { write: true }, { write: true, writeFailure: true }, { write: true, timeout: true }]) {
+  for (const item of [{ write: false }, { write: true }, { write: true, writeFailure: true }, { write: true, timeout: true }, { write: true, conflict: true }]) {
     const page = await browser.newPage();
     try {
-      await page.addInitScript((data) => { window.caseData = { ...data, saved: null }; }, item);
+      await page.addInitScript((data) => {
+        window.caseData = { ...data, saved: null };
+        window.slotboundRuntimeTestObserver = true;
+      }, item);
       await page.goto(`http://127.0.0.1:${server.address().port}`, { waitUntil: "domcontentloaded" });
       if (!item.write) {
         await page.frameLocator("iframe").getByRole("button", { name: "Reload and retry" }).waitFor();
@@ -558,16 +562,22 @@ if (runtimeStartup) test("writable PAS bridge startup and handoff", { timeout: 2
       await page.evaluate(() => window.releaseRead());
       await page.waitForFunction(() => window.readyCount === 1, null, { timeout: 120000 });
       const frame = page.frames().find((entry) => entry.url().includes("/index.html"));
-      await frame.evaluate(() => {
-        Module.print("SLOTBOUND_PAS_SAVE_BEGIN 3");
-        Module.print("SLOTBOUND_PAS_SAVE_CHUNK YWJj");
-        Module.print("SLOTBOUND_PAS_SAVE_END");
-      });
+      await frame.locator("#canvas").click({ position: { x: 10, y: 10 } });
+      await page.keyboard.press("F5");
       await page.waitForFunction(() => window.hostWrites.length === 1 && typeof window.releaseWrite1 === "function");
       const status = page.frameLocator("iframe").getByRole("status");
       assert.match(await status.textContent(), /pending/);
       const payload = await page.evaluate(() => window.hostWrites[0].data.payload);
-      assert.equal(gunzipSync(Buffer.from(payload, "base64")).toString(), "abc");
+      assert.match(gunzipSync(Buffer.from(payload, "base64")).toString(), /originite.*123/);
+      if (item.conflict) {
+        await page.evaluate(() => window.notifyConflict());
+        await status.filter({ hasText: "error" }).waitFor();
+        await page.evaluate(() => window.releaseWrite1());
+        await page.waitForFunction(() => window.hostCompleted.includes(1));
+        await page.keyboard.press("F5");
+        assert.equal(await page.evaluate(() => window.writeCount), 1);
+        continue;
+      }
       if (item.timeout) {
         await status.filter({ hasText: "unknown-outcome" }).waitFor({ timeout: 15000 });
         await page.evaluate(() => window.releaseWrite1());

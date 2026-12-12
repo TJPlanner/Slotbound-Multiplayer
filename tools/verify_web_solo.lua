@@ -1,7 +1,17 @@
 local writeSmoke = love.filesystem.getInfo("web-pas-write-smoke.flag", "file") ~= nil
 if love.filesystem.getInfo("web-pas-runtime.flag", "file") and not writeSmoke then
 	local update = love.update
+	local keypressed = love.keypressed
 	local reported = false
+	function love.keypressed(key, ...)
+		if key == "f5" and love.filesystem.getInfo("web-pas-writable.flag", "file")
+			and love.filesystem.getInfo("slotbound-test-observer", "file") then
+			assert(not require("src.save").save({ originite = 123 }, true), "unexpected synchronous save acknowledgement")
+			print("SLOTBOUND_PAS_NATIVE_WRITE")
+			return
+		end
+		return keypressed(key, ...)
+	end
 	function love.update(dt)
 		update(dt)
 		if not reported and love.filesystem.getInfo("slotbound-test-observer", "file") then
