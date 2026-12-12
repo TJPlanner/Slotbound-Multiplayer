@@ -1,4 +1,5 @@
 local devConfig = require("src.dev_config")
+local webMenu = require("src.web_menu_build")
 
 devConfig.initWindowsUnicodePaths()
 
@@ -83,7 +84,7 @@ end
 
 local loveFs = love and love.filesystem
 
-if loveFs and loveFs.setIdentity then
+if not webMenu.enabled and loveFs and loveFs.setIdentity then
 	pcall(loveFs.setIdentity, "slotbound", true)
 
 	local saveIdentity = resolveSaveIdentity()
@@ -106,6 +107,15 @@ local PlatformWindow = require("src.platform_window")
 -- LÖVE 启动配置：读取用户显示模式、无边框桌面尺寸、窗口缩放与存档标识
 function love.conf(t)
 	t.gammacorrect = false
+
+	if webMenu.enabled then
+		t.identity = "slotbound_web_menu"
+		t.window.title = "Slotbound"
+		t.window.width = 1280
+		t.window.height = 720
+		t.modules.thread = false
+		return
+	end
 
 	local _reserved
 	local vsyncEnabled
