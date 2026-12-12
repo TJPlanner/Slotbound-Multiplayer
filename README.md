@@ -138,8 +138,10 @@ revisions and durability. A timeout or disconnect after submission has an
 unknown outcome and blocks further writes for that session; reloading does not
 cancel the old host operation. The test harness holds the first captured bytes
 until the second capture so its host latches stay within the SDK deadline.
-Save-and-return, terminal clearing, actual remote
-PAS, full campaign and mobile remain unverified.
+The F6 test fixture also enables automatic fresh Stage 1 and synchronous
+wave-1 victory checkpoints, without blocking gameplay on a receipt. This is
+not release-ready: reload, terminal outcomes, Endless, late cores, other
+choices, save-and-return, actual remote PAS and mobile remain UNVERIFIED.
 
 This test-only artifact supplies empty, valid, invalid, missing and malformed
 startup responses, including failed handoff and read, through an ephemeral filesystem handoff. Lua consumes the

@@ -39,6 +39,7 @@ local beforeCoins, beforeSpins, beforeRoster
 local startCheckpointRequested = false
 local sizeMatrixMode = false
 local waveCheckpointMode = false
+local autoPasMode, autoMidwaveSaved = false, false
 local waveOtherCampaign, waveOtherEndless, waveRestoreCoins, waveRestoreJungsu
 local wave2Settlement, wave2SettlementCount = nil, 0
 local captureWaveCallback, waveCallbackSource, waveCallbackState
@@ -66,6 +67,24 @@ function love.keypressed(key, ...)
 	end
 	if key == "f7" and step == "menu" and guided == "mode" then
 		waveCheckpointMode, startCheckpointRequested = true, true
+		return
+	end
+	if key == "f6" and writeSmoke and step == "menu" and guided == "mode" then
+		autoPasMode, __slotAutoPasWaveTracer, startCheckpointRequested = true, true, true
+		local save = require("src.save")
+		local original = save.save
+		save.save = function(data, tracer)
+			if tracer then
+				local bytes = "return " .. save.serialize(data)
+				local decoded = assert(require("src.data.safe_lua_table").decode(bytes))
+				local snap = assert(decoded.runSaves[1])
+				local index = #sentCheckpoints + 1
+				assert(index <= 2 and snap.stage == 1 and snap.wave == index, "wrong automatic checkpoint")
+				sentCheckpoints[index] = bytes
+				print(("SLOTBOUND_AUTO_CAPTURE %d wave=%d"):format(index, snap.wave))
+			end
+			return original(data, tracer)
+		end
 		return
 	end
 	return originalKeypressed(key, ...)
@@ -904,6 +923,12 @@ function love.update(dt)
 	if checkpointMode and step == "battle" and battlefield.mode == "battle" and not checkpointSave then
 		captureCheckpoint()
 	end
+	if autoPasMode and step == "battle" and battlefield.mode == "battle" and not autoMidwaveSaved then
+		autoMidwaveSaved = true
+		assert(not saveRunFunction()(), "mid-wave save unexpectedly acknowledged")
+		assert(#sentCheckpoints == 1, "mid-wave save emitted a checkpoint")
+		print("SLOTBOUND_AUTO_MIDWAVE_SAVE")
+	end
 	if step == "menu" then
 		observeGuided()
 		if startCheckpointRequested then
@@ -969,7 +994,7 @@ function love.update(dt)
 	elseif step == "resolve" and frames >= 45 and __slotCanStartBattleNow() then
 		if #battlefield.rosterSymbols > 0 then
 			startBattle()
-			pauseStage = (checkpointMode or waveCheckpointMode) and "settle" or "battle"
+			pauseStage = (checkpointMode or waveCheckpointMode or autoPasMode) and "settle" or "battle"
 		else
 			assert(spins < 4, "four spins did not produce a roster")
 			step, frames = "spin", 0
@@ -982,7 +1007,10 @@ function love.update(dt)
 		assert(waveOutcome.duration > 0 and battlefield.mode ~= "battle", "wave did not settle")
 		print("SLOTBOUND_WEB_SOLO_SETTLED " .. (waveOutcome.victory and "victory" or "defeat"))
 		assert(waveOutcome.victory, "seeded wave did not allow between-battles return")
-		if waveCheckpointMode then
+		if autoPasMode then
+			assert(#sentCheckpoints == 2, "wave checkpoint was not captured synchronously")
+			step, frames = "auto_wave2", 0
+		elseif waveCheckpointMode then
 			verifyWaveBoundary(2, waveCallbackSource, waveCallbackState)
 			waveRestoreCoins, waveRestoreJungsu = coins, jungsu
 			step, frames = "wave2_wait", 0
@@ -993,6 +1021,14 @@ function love.update(dt)
 			step, frames = "done", 0
 		else
 			step, pauseStage, frames = "between", "between", 0
+		end
+	elseif step == "auto_wave2" and __slotCanStartBattleNow() then
+		love.keypressed("space")
+		if slot.spin and slot.spin.active then
+			assert(not saveRunFunction()(), "wave-2 save unexpectedly acknowledged")
+			assert(#sentCheckpoints == 2, "wave-2 save emitted a checkpoint")
+			print("SLOTBOUND_AUTO_ADVANCED")
+			step, frames = "done", 0
 		end
 	elseif step == "wave2_wait" and frames >= 45 then
 		assert(coins == waveRestoreCoins and jungsu == waveRestoreJungsu, "previous wave rewards repeated")

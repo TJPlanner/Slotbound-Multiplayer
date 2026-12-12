@@ -9187,6 +9187,10 @@ function love.load(a1)
 		if battlefield and battlefield.gameOver then
 			__slotSettleRunOriginite()
 		end
+		if webMenu.writeSmoke and __slotAutoPasWaveActive and victory and id == 1
+			and battlefield.stage == 1 and not battlefield.gameOver and not battlefield.gameClear then
+			s11({ webCheckpointTracer = true })
+		end
 	end
 
 	tooltip = Tooltip.new(ui)
@@ -10991,6 +10995,10 @@ function restartGameSession(snapshot)
 		if battlefield and battlefield.gameOver then
 			__slotSettleRunOriginite()
 		end
+		if webMenu.writeSmoke and __slotAutoPasWaveActive and victory and id == 1
+			and battlefield.stage == 1 and not battlefield.gameOver and not battlefield.gameClear then
+			s11({ webCheckpointTracer = true })
+		end
 	end
 
 	if tooltip then
@@ -11912,6 +11920,7 @@ end
 
 function beginRunFromMenuSelection(a1, a2, a3, a4, a5)
 	local stage = math.max(1, math.floor(tonumber(a1 or 1) or 1))
+	__slotAutoPasWaveActive = webMenu.writeSmoke and __slotAutoPasWaveTracer and stage == 1 and not a3 and not a5
 	local v1 = a3 and RunSaveSlots and RunSaveSlots[stage] or nil
 
 	if a5 then
@@ -11963,7 +11972,8 @@ function beginRunFromMenuSelection(a1, a2, a3, a4, a5)
 
 	if s11 then
 		s11({
-			captureRun = false
+			captureRun = false,
+			webCheckpointTracer = __slotAutoPasWaveActive
 		})
 	end
 
