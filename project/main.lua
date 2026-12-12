@@ -3,6 +3,19 @@ if jit then
 end
 
 local devConfig = require("src.dev_config")
+local webMenu = require("src.web_menu_build")
+
+local startupRejected = false
+if webMenu.startupRuntime then
+	-- LÖVE's default run calls love.load before returning its frame loop.
+	-- End only a rejected PAS startup at that boundary, without the error loop.
+	local run = love.run
+	function love.run()
+		local frame = run()
+		if startupRejected then return function() return 0 end end
+		return frame
+	end
+end
 
 devConfig.initWindowsUnicodePaths()
 
@@ -1250,6 +1263,10 @@ function love.errorhandler(a1)
 	a1 = tostring(a1)
 
 	local v1 = debug and debug.traceback and debug.traceback("", 2) or ""
+	if webMenu.enabled then
+		print("SLOTBOUND_WEB_ERROR " .. a1 .. "\n" .. v1)
+	end
+
 	local v2 = WindowActivityState or {}
 	local stoneActivated = ui and ui._stoneActivated
 	local unitSpawnBannerState = ui and ui.unitSpawnBannerState
@@ -1440,7 +1457,9 @@ Stage1Bgm = Stage1Bgm or {
 }
 
 function ensureStage1Bgm()
+	if not webMenu.prepareStageBgm(1, Stage1Bgm) then return end
 	ensureStreamingBgm(Stage1Bgm, "audio/soundtrack/stage1.mp3")
+	webMenu.reportStageBgm(1, Stage1Bgm)
 end
 
 Stage2Bgm = Stage2Bgm or {
@@ -1449,7 +1468,9 @@ Stage2Bgm = Stage2Bgm or {
 }
 
 function ensureStage2Bgm()
+	if not webMenu.prepareStageBgm(2, Stage2Bgm) then return end
 	ensureStreamingBgm(Stage2Bgm, "audio/soundtrack/stage2.mp3")
+	webMenu.reportStageBgm(2, Stage2Bgm)
 end
 
 Stage3Bgm = Stage3Bgm or {
@@ -1458,7 +1479,9 @@ Stage3Bgm = Stage3Bgm or {
 }
 
 function ensureStage3Bgm()
+	if not webMenu.prepareStageBgm(3, Stage3Bgm) then return end
 	ensureStreamingBgm(Stage3Bgm, "audio/soundtrack/stage3.mp3")
+	webMenu.reportStageBgm(3, Stage3Bgm)
 end
 
 Stage4Bgm = Stage4Bgm or {
@@ -1467,7 +1490,9 @@ Stage4Bgm = Stage4Bgm or {
 }
 
 function ensureStage4Bgm()
+	if not webMenu.prepareStageBgm(4, Stage4Bgm) then return end
 	ensureStreamingBgm(Stage4Bgm, "audio/soundtrack/stage4.mp3")
+	webMenu.reportStageBgm(4, Stage4Bgm)
 end
 
 Stage5Bgm = Stage5Bgm or {
@@ -1476,7 +1501,9 @@ Stage5Bgm = Stage5Bgm or {
 }
 
 function ensureStage5Bgm()
+	if not webMenu.prepareStageBgm(5, Stage5Bgm) then return end
 	ensureStreamingBgm(Stage5Bgm, "audio/soundtrack/stage5.mp3")
+	webMenu.reportStageBgm(5, Stage5Bgm)
 end
 
 Stage6Bgm = Stage6Bgm or {
@@ -1485,7 +1512,9 @@ Stage6Bgm = Stage6Bgm or {
 }
 
 function ensureStage6Bgm()
+	if not webMenu.prepareStageBgm(6, Stage6Bgm) then return end
 	ensureStreamingBgm(Stage6Bgm, "audio/soundtrack/stage6.mp3")
+	webMenu.reportStageBgm(6, Stage6Bgm)
 end
 
 BattleBgm = BattleBgm or {
@@ -2680,6 +2709,11 @@ function drawDisplayModeTransitionOverlay()
 end
 
 function startMenuPlayTransition(a1, a2, a3)
+	if webMenu.menuOnly then
+		print("Gameplay is unavailable in the browser menu preview.")
+		return false
+	end
+
 	if menuPlayTransition.active then
 		return
 	end
@@ -2706,6 +2740,7 @@ function startMenuPlayTransition(a1, a2, a3)
 
 	local v3 = math.max(1, math.floor(v1))
 
+	webMenu.selectStageMusic(v3)
 	menuPlayTransition.stage = v3
 	menuPlayTransition.difficulty = difficulty
 	menuPlayTransition.resume = valType and v2 ~= nil
@@ -7841,6 +7876,18 @@ function triggerLineHitFX(a1, a2)
 end
 
 function love.load(a1)
+	local Save
+	local startupSave
+	if webMenu.startupRuntime then
+		Save = require("src.save")
+		local accepted
+		startupSave, accepted = Save.load()
+		if accepted == false then
+			startupRejected = true
+			print("SLOTBOUND_PAS_STARTUP_REJECTED")
+			return
+		end
+	end
 	pcall(function()
 		require("src.ui.widgets").shader_warmup.begin()
 	end)
@@ -7884,8 +7931,9 @@ function love.load(a1)
 		Mainmenu.setUI(ui)
 	end
 
-	local Save = require("src.save")
-	local v1 = Save.reviewPrepare(Save.load())
+	Save = Save or require("src.save")
+	if not webMenu.startupRuntime then startupSave = Save.load() end
+	local v1 = Save.reviewPrepare(startupSave)
 
 	RunSaveSlots = RunSave.normalizeSlots(v1 and v1.runSaves or {})
 
@@ -8842,7 +8890,7 @@ function love.load(a1)
 
 	updateScreenScale()
 
-	if SlotPopupTextAtlas and SlotPopupTextAtlas.prewarm then
+	if not webMenu.enabled and SlotPopupTextAtlas and SlotPopupTextAtlas.prewarm then
 		pcall(SlotPopupTextAtlas.prewarm)
 	end
 
@@ -9138,6 +9186,10 @@ function love.load(a1)
 
 		if battlefield and battlefield.gameOver then
 			__slotSettleRunOriginite()
+		end
+		if webMenu.writeSmoke and __slotAutoPasWaveActive and victory and id == 1
+			and battlefield.stage == 1 and not battlefield.gameOver and not battlefield.gameClear then
+			s11({ webCheckpointTracer = true })
 		end
 	end
 
@@ -10464,6 +10516,11 @@ function restartGameSession(snapshot)
 		v1 = snapshot
 	end
 
+	if webMenu.menuOnly and v1 == "spin" then
+		print("Gameplay is unavailable in the browser menu preview.")
+		return false
+	end
+
 	stopSlotMachineSounds()
 
 	econ = Constants.economy or {}
@@ -10937,6 +10994,10 @@ function restartGameSession(snapshot)
 
 		if battlefield and battlefield.gameOver then
 			__slotSettleRunOriginite()
+		end
+		if webMenu.writeSmoke and __slotAutoPasWaveActive and victory and id == 1
+			and battlefield.stage == 1 and not battlefield.gameOver and not battlefield.gameClear then
+			s11({ webCheckpointTracer = true })
 		end
 	end
 
@@ -11859,6 +11920,7 @@ end
 
 function beginRunFromMenuSelection(a1, a2, a3, a4, a5)
 	local stage = math.max(1, math.floor(tonumber(a1 or 1) or 1))
+	__slotAutoPasWaveActive = webMenu.writeSmoke and __slotAutoPasWaveTracer and stage == 1 and not a3 and not a5
 	local v1 = a3 and RunSaveSlots and RunSaveSlots[stage] or nil
 
 	if a5 then
@@ -11910,7 +11972,8 @@ function beginRunFromMenuSelection(a1, a2, a3, a4, a5)
 
 	if s11 then
 		s11({
-			captureRun = false
+			captureRun = false,
+			webCheckpointTracer = __slotAutoPasWaveActive
 		})
 	end
 
@@ -12866,7 +12929,7 @@ function updateScreenScale()
 
 	if not masterCanvas or masterCanvas:getWidth() ~= v1 or masterCanvas:getHeight() ~= v2 then
 		local ok, res = pcall(love.graphics.newCanvas, v1, v2, {
-			format = "rgba8",
+			format = webMenu.enabled and "normal" or "rgba8",
 			msaa = 0
 		})
 
@@ -16857,6 +16920,10 @@ function openMenuSettingsOverlay()
 	v1.page = nil
 
 	playWoodDropSoundDelayed(0.2)
+
+	if webMenu.enabled then
+		print("SLOTBOUND_WEB_SETTINGS_OPEN")
+	end
 end
 
 function closeMenuSettingsOverlay()
@@ -16868,6 +16935,9 @@ function closeMenuSettingsOverlay()
 
 	if v1.open then
 		playWoodUpSound()
+		if webMenu.enabled then
+			print("SLOTBOUND_WEB_SETTINGS_CLOSED")
+		end
 	end
 
 	v1.open = false
@@ -18965,6 +19035,10 @@ function love.draw()
 		end
 
 		__slotDrawFpsCounter()
+
+		if webMenu.enabled and (not StartupSplash or not StartupSplash.isActive()) then
+			webMenu.reportReady(Mainmenu, screenScaleX or screenScale, screenScaleY or screenScale, screenOffsetX, screenOffsetY)
+		end
 
 		return
 	end
@@ -26446,6 +26520,15 @@ function love.draw()
 		love.graphics.pop()
 	end
 
+	local webPauseRect = webMenu.pauseRect(ui, battlefield, phase, Tutorial, Mainmenu)
+	if webPauseRect then
+		love.graphics.push()
+		love.graphics.translate(screenOffsetX, screenOffsetY)
+		love.graphics.scale(screenScaleX or screenScale, screenScaleY or screenScale)
+		webMenu.drawPause(webPauseRect, ui, Language)
+		love.graphics.pop()
+	end
+
 	if Controller and Controller.drawGameOverlay then
 		Controller.drawGameOverlay()
 	end
@@ -26542,7 +26625,7 @@ function s11(a1)
 
 	v1.achievements = require("src.game.achievements").fromProgress(v1)
 
-	local ok, res = pcall(Save.save, v1)
+	local ok, res = pcall(Save.save, v1, webMenu.writeSmoke and type(a1) == "table" and a1.webCheckpointTracer == true)
 
 	return ok and res == true
 end
@@ -28226,6 +28309,7 @@ function drawStageIntroBanner()
 end
 
 function love.update(a1)
+	webMenu.updateStageMusic(phase, menuPlayTransition.active)
 	if MainMenuLeakMonitor then
 		MainMenuLeakMonitor.countUpdate(a1)
 		MainMenuLeakMonitor.update()
@@ -32418,6 +32502,13 @@ function love.mousepressed(a1, a2, a3)
 
 	local vx, vy = toVirtual(a1, a2)
 
+	local webPauseRect = webMenu.pauseRect(ui, battlefield, phase, Tutorial, Mainmenu)
+	if a3 == 1 and webPauseRect and vx >= webPauseRect.x and vx <= webPauseRect.x + webPauseRect.w
+		and vy >= webPauseRect.y and vy <= webPauseRect.y + webPauseRect.h then
+		love.keypressed("escape")
+		return
+	end
+
 	if phase ~= "menu" and Mainmenu and Mainmenu.collection and Mainmenu.collection.isOpen() then
 		Mainmenu.collection.mousepressed(vx, vy, a3)
 
@@ -32626,6 +32717,16 @@ function love.mousepressed(a1, a2, a3)
 		elseif v16 then
 			-- block empty
 		elseif v17 then
+			if webMenu.enabled and a3 == 1 then
+				local hit = tooltip and tooltip:probeUnit(battlefield, vx, vy)
+
+				if hit and hit.kind == "roster" and Tutorial.isArcherUnit(hit.ref) then
+					tooltip:pinHoveredUnit(battlefield, hit)
+				end
+
+				return
+			end
+
 			local candidate4 = tooltip and tooltip.candidate
 			local v31 = candidate4 and candidate4.kind == "roster" and candidate4.ref or nil
 
@@ -33115,7 +33216,8 @@ function love.mousepressed(a1, a2, a3)
 				active = true,
 				y = ui.virtual.H + 10,
 				targetY = v44,
-				prompt = Language.getText("pause_mainmenu_confirm", _G.currentGameLang or "ko")
+				prompt = webMenu.solo and webMenu.returnWarning(Language, _G.currentGameLang)
+					or Language.getText("pause_mainmenu_confirm", _G.currentGameLang or "ko")
 			}
 
 			if battlefield and battlefield.mode == "battle" and not battlefield.sandboxMode then
@@ -35198,7 +35300,9 @@ function love.quit()
 end
 
 RuntimeDiagnostics.install()
-PresentationPacer.install()
+if not webMenu.enabled then
+	PresentationPacer.install()
+end
 
 if devConfig.ENABLE_DEV_OVERLAY then
 	pcall(function()

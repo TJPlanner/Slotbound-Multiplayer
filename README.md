@@ -28,6 +28,206 @@
 
 > 使用 VS Code 打开仓库后，直接按 `Ctrl+Shift+B` 即可触发默认的“控制台 + 调试 HUD”启动任务。
 
+## Browser menu preview
+
+From the repository root, build and serve the local static preview:
+
+```sh
+python3 tools/build_web_menu.py
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/web-menu
+```
+
+Open `http://127.0.0.1:8000/`. The build uses the pinned, single-threaded
+love.js 11.4.1 compatibility runtime and does not need cross-origin isolation.
+If the package registry is unavailable, pass `--runtime-tarball` with the
+matching npm archive. The static artifact includes the menu and game assets;
+gameplay and persistent saves are disabled in this preview. The Windows build
+still requires the native luck library and uses its existing startup and save
+paths.
+
+To check the real Settings interaction inside a local cross-origin iframe,
+make Playwright and its Chromium browser available, then run
+`node --test tools/verify_web_menu.cjs` after building.
+
+### Local solo preview
+
+```sh
+python3 tools/build_web_menu.py --solo
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/web-solo
+```
+
+This opt-in build enables the original local game loop with a portable Lua
+luck and pity backend. It does not connect to a server, persist progress, or
+preload desktop gameplay audio. The default build remains menu-only.
+The in-canvas Pause button opens the normal pause overlay. Continue or Escape
+resumes. Returning to the menu is locked during battle; between battles the
+confirmation warns that progress will not be saved.
+
+The solo build keeps the six stage MP3s as unchanged, SHA-256-named files in
+`stage-music/`, rather than in the startup game archive. A committed stage
+selection requests only its music; the run starts while it is pending. A
+failed request leaves the run silent and a later selection retries. Pending,
+failure and LÖVE source acceptance are reported in the browser console.
+Serve the complete output directory from the same origin; the build prints
+startup game-data bytes and aggregate published bytes separately. The split
+does not reduce total published audio bytes. Menu-only and desktop are unchanged.
+
+To compare the Lua backend with the C reference, run
+`python3 tools/verify_web_luck.py` on Linux with `cc` and `lua5.1` installed
+(override either command with `CC` or `LUA`). To exercise the first Nudge wave
+in Chromium, build the separate test artifact and run:
+
+```sh
+python3 tools/build_web_menu.py --solo-smoke
+SLOTBOUND_WEB_SOLO_SMOKE=1 node --test tools/verify_web_menu.cjs
+```
+
+In the browser tutorial, left-click the Archer to pin its traits panel, then
+hover the glowing trait icon until the tutorial advances.
+
+The smoke uses Chromium input through Play, Campaign, Stage 1 and difficulty
+selection, starts the tutorial, spins for the Archer and Warrior, hovers a
+unit and moves both into formation to reach the drawn first Ready prompt. It
+clicks Ready, observes the first wave victory, acknowledges the reward, spins
+for a Spearman and uses the guided Nudge and Absorb controls to reach the drag
+step with the same roster. The rest of the full tutorial is not verified.
+Afterwards a separate guided absorb fixture seeds an Archer and Spearman at the drag step,
+then uses real pointer input to drag and confirm the absorb, pin the Archer
+panel and hover the trait. It then seeds another Stage 1 run and uses Lua input
+handlers to start the first wave. Chromium tests pausing, resuming, the battle
+return lock, and cancel/confirm return between battles. Its test hook is not
+in either normal artifact.
+
+For the focused native checkpoint tracer:
+
+```sh
+SLOTBOUND_WEB_SOLO_SMOKE=1 node --test --test-name-pattern='native checkpoint round trip' tools/verify_web_menu.cjs
+```
+
+For the separate native startup handoff tracer:
+
+```sh
+python3 tools/build_web_menu.py --solo-pas-startup-smoke
+SLOTBOUND_WEB_PAS_STARTUP_SMOKE=1 node --test --test-name-pattern='browser native startup restore' tools/verify_web_menu.cjs
+node --test tools/test_web_pas_storage.mjs
+```
+
+The separate read-only RuntimeClient startup artifact is built and checked with:
+
+```sh
+python3 tools/build_web_menu.py --solo-pas-runtime
+SLOTBOUND_WEB_PAS_RUNTIME=1 node --test --test-name-pattern='RuntimeClient PAS startup' tools/verify_web_menu.cjs
+node --test tools/test_web_pas_storage.mjs
+```
+
+For offline reproducibility, pass `--runtime-tarball` for love.js and
+`--sdk-tarball` for the pinned game-sdk 0.13.0 archive. This artifact reads
+and restores the auto slot before reporting ready; writes remain disabled.
+Rejected native startup ends before menu initialization and offers reload and
+retry. The browser test retries malformed data with a valid second read.
+It also seeds a pre-existing test observer marker on retry, exercising the
+IDBFS reload race without changing the saved checkpoint.
+Deployment, live PAS, write synchronization, Private Preview and mobile remain
+unverified. Normal menu, solo and startup-smoke builds do not load the SDK.
+
+The separate `--solo-pas-write-smoke` build is a test-only checkpoint tracer,
+not an ordinary-play artifact. Its seeded Chromium fixture submits the native
+pre-action saves through the SDK; writes are ordered and bounded, and the
+display distinguishes pending, queued, synced and error. The Shell owns
+revisions and durability. A timeout or disconnect after submission has an
+unknown outcome and blocks further writes for that session; reloading does not
+cancel the old host operation. The test harness holds the first captured bytes
+until the second capture so its host latches stay within the SDK deadline.
+The F6 test fixture also enables automatic fresh Stage 1 and synchronous
+wave-1 victory checkpoints, without blocking gameplay on a receipt. This is
+not release-ready: reload, terminal outcomes, Endless, late cores, other
+choices, save-and-return, actual remote PAS and mobile remain UNVERIFIED.
+
+This test-only artifact supplies empty, valid, invalid, missing and malformed
+startup responses, including failed handoff and read, through an ephemeral filesystem handoff. Lua consumes the
+handoff once using the native parser and normal startup consumer; acceptance
+is signaled separately. The test verifies an interactive cross-origin menu and
+loaded unlock and run slot, or a startup error without menu readiness. No saves
+are written. Gating and ordering future writes and testing actual Shell
+persistence remain future work.
+
+In the test-only bundle, a seeded Stage 1 run captures the original full save
+while wave 1 is in battle, verifies it selected the pre-battle checkpoint,
+parses the native Lua text safely and restores that checkpoint after victory.
+The comparison requires exact keys and discrete values; fractional numbers may
+only differ by the original serializer's `tostring` precision. It reports the
+first such field path and the count without printing values.
+
+One early-game sample with one roster unit used 8,475 native bytes and 9,748
+bytes in a representative JSON SDK envelope (55,788 bytes below 64 KiB);
+timing and serialized values can change these numbers. This is not a bound for
+later saves: more roster and inventory data, multiple campaign run slots, and
+Endless tribes, reports and run slots can increase size.
+
+The focused size matrix also runs with:
+
+```sh
+SLOTBOUND_WEB_SOLO_SMOKE=1 node --test --test-name-pattern='native checkpoint round trip|late checkpoint envelope sizes' tools/verify_web_menu.cjs
+```
+
+Its deterministic fixture dimensions are synthetic, not late-game play or a
+worst-case bound. Starting with the real captured full save and roster unit,
+each constructed `RunSave.make` slot has eight copies of that unit, three
+level-2 items (IDs 01–03 from `src/game/item.lua`), a three-item shop, 80 spins
+and 3,600 seconds. The full save includes the three `maxunit` upgrades
+permitting eight units (`src/ui/upgrade.lua`) and clears of difficulties 1
+and 2 on all stages, unlocking Stage 6, difficulty 3 and Endless
+(`src/ui/mainmenu.lua`, `src/game/endless.lua`). Stage 6 is wave 25; the campaign case has all six stage
+slots at wave 25. The combined case adds a separate Stage 6 Endless wave 61
+slot, three valid depth tribe pairs, 60 synthetic report waves and inputs,
+one best and one recent result, and seen tribe/gatekeeper data. Shapes follow
+`collectRunState`, `run_save.lua`, `endless.lua` and `run_report.lua`; report
+records are illustrative, not replay evidence. The test checks slot identity
+and populated dimensions after the native parser and game normalization.
+Captured baseline timing may change exact byte counts.
+
+One run measured native / representative complete SDK envelope / signed
+64 KiB margin: Stage 6 18,788 / 21,229 / +44,307 bytes; six campaigns
+102,738 / 115,019 / -49,483; combined 125,682 / 140,785 / -75,249.
+The over-cap cases block choosing raw storage. For comparison only, lossless
+gzip + Base64 envelopes were 6,646 and 8,138 bytes respectively; the test
+verifies decompression byte parity, not a production codec decision.
+These local measurements are not Player Shell/PAS persistence evidence; the
+ordinary browser preview still does not save progress.
+
+The standalone `tools/web_pas_codec.mjs` encodes unchanged native bytes as
+`{ codec: "gzip-base64-v1", payload }` using browser gzip streams and padded
+Base64. It is not included in the ordinary preview or wired to persistence.
+Both directions enforce the native 48 MiB limit; decode also limits encoded
+input to 64 KiB and cancels inflation on overflow. Encoded field size is not
+the complete SDK envelope: the SDK remains authoritative on writes. Errors
+use stable `CHECKPOINT_` codes for invalid bytes, shape, Base64 or gzip,
+unsupported codec or streams, and encoded or native size limits.
+
+Run the browser codec and fixture checks with:
+
+```sh
+SLOTBOUND_WEB_SOLO_SMOKE=1 node --test --test-name-pattern='late checkpoint envelope sizes|browser checkpoint codec' tools/verify_web_menu.cjs
+```
+
+Chromium exercises all three synthetic fixtures and measures complete
+representative envelopes with actual codec fields. These repetitive fixtures
+do not establish a worst-case bound. Real iPhone Safari and Android Chrome
+compatibility, actual late-game play and Shell/PAS persistence remain unverified.
+
+The standalone `tools/web_pas_storage.mjs` tracer binds to an already
+connected RuntimeClient-compatible storage port. `createCheckpointStorage(port)`
+provides `load(restore)`, `save(bytes, summary)`, and `flush()`. Load reads
+the `auto` slot once per attempt; a nonempty schema 1 save is decoded and
+the async native restore callback must succeed (reject or return `false` to
+refuse it). Writes and flushes are blocked until load succeeds. Failed loads
+may be retried; concurrent loads and reload after success are rejected.
+Save forwards the SDK result and errors without inventing revisions or retries.
+
+Run the fake-port unit tests with `node --test tools/test_web_pas_storage.mjs`.
+This is not loaded by previews and is not SDK, iframe, or Shell integration
+evidence; actual persistence and mobile browser compatibility remain unverified.
+
 ## 仓库目录结构
 
 ```text

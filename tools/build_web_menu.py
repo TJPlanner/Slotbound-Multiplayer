@@ -1,0 +1,239 @@
+"""Build the Slotbound menu-only browser preview from the pinned love.js runtime."""
+
+import argparse
+import base64
+import hashlib
+import io
+import json
+from pathlib import Path
+import tarfile
+from urllib.request import urlopen
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from web_lua_keys import normalize_table_keys
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME_URL = "https://registry.npmjs.org/love.js/-/love.js-11.4.1.tgz"
+RUNTIME_SHA512 = (
+    "NLMD2GpIHOCsflgulr18p4+Crizfixgo5ZMbJmDrqVuR7jdketbUDL7X+"
+    "LCR2o2uMkVU8ZwXnRwT86S7A75yhA=="
+)
+SDK_URL = "https://registry.npmjs.org/@randseed/game-sdk/-/game-sdk-0.13.0.tgz"
+SDK_SHA512 = "26T7hdu35E4iJcks8oHVCYOI7qffkO/bt6/9a0FYntLlBoZdyGbpkM9o27nFvrIUM5W54pvuAiiSvH3Hn7kxtw=="
+DIST = ROOT / "dist" / "web-menu"
+STAGES = [f"src/audio/soundtrack/stage{i}.mp3" for i in range(1, 7)]
+
+
+def read_runtime(tarball):
+    if tarball:
+        package = tarball.read_bytes()
+    else:
+        with urlopen(RUNTIME_URL, timeout=30) as response:
+            package = response.read()
+    if base64.b64encode(hashlib.sha512(package).digest()).decode() != RUNTIME_SHA512:
+        raise ValueError("love.js 11.4.1 package integrity check failed")
+    return package
+
+
+def read_sdk(tarball):
+    if tarball:
+        package = tarball.read_bytes()
+    else:
+        with urlopen(SDK_URL, timeout=30) as response:
+            package = response.read()
+    if base64.b64encode(hashlib.sha512(package).digest()).decode() != SDK_SHA512:
+        raise ValueError("game-sdk 0.13.0 package integrity check failed")
+    return package
+
+
+def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_smoke=False):
+    project = ROOT / "project"
+    archive = io.BytesIO()
+    with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=1) as game:
+        for path in sorted(project.rglob("*")):
+            relative = path.relative_to(project)
+            if path.is_symlink():
+                raise ValueError(f"Unexpected symlink in game source: {relative}")
+            if any(part.startswith(".") or part == "native" for part in relative.parts):
+                continue
+            if solo and relative.as_posix() in STAGES:
+                continue
+            if path.is_file() and path.name not in {"web-menu.flag", "web-solo.flag"} and path.suffix not in {".dll", ".exe", ".log"}:
+                if path.suffix == ".lua":
+                    text = path.read_bytes().decode("utf-8")
+                    if (smoke or startup_runtime) and relative.as_posix() == "main.lua":
+                        text += '\nassert(love.filesystem.load("web-solo-smoke.lua"))()\n'
+                    game.writestr(relative.as_posix(), normalize_table_keys(text, relative))
+                else:
+                    game.write(path, relative.as_posix())
+        game.writestr("web-solo.flag" if solo else "web-menu.flag", "browser-preview\n")
+        if smoke or startup_runtime:
+            game.write(ROOT / "tools" / "verify_web_solo.lua", "web-solo-smoke.lua")
+        if startup_smoke:
+            game.writestr("web-pas-startup-smoke.flag", "test-only\n")
+        if startup_runtime:
+            game.writestr("web-pas-runtime.flag", "read-only\n")
+        if write_smoke:
+            game.writestr("web-pas-write-smoke.flag", "test-only\n")
+    return archive.getvalue()
+
+
+def runtime_file(runtime, name):
+    with runtime.extractfile(f"package/{name}") as content:
+        return content.read()
+
+
+def render(template, values):
+    for marker, value in values.items():
+        if marker not in template:
+            raise ValueError(f"Missing love.js template marker: {marker}")
+        template = template.replace(marker, value)
+    return template
+
+
+def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, write_smoke=False):
+    output = DIST.with_name("web-solo-pas-write-smoke" if write_smoke else "web-solo-pas-runtime" if sdk else "web-solo-pas-startup-smoke" if startup_smoke else
+                            "web-solo-smoke" if smoke else "web-solo") if solo else DIST
+    title = "Slotbound - Solo Preview" if solo else "Slotbound - Menu Preview"
+    notice = "Local solo preview. Saves are disabled." if solo else "Menu preview only. Gameplay is disabled."
+    if write_smoke:
+        title = "Slotbound - PAS Write Test"
+        notice = "Test-only checkpoint writes. Not for ordinary play."
+    metadata = {
+        "package_uuid": hashlib.sha256(game).hexdigest(),
+        "remote_package_size": len(game),
+        "files": [
+            {"filename": "/game.love", "start": 0, "end": len(game), "audio": False}
+        ],
+    }
+    with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as runtime:
+        html = render(runtime_file(runtime, "src/compat/index.html").decode(), {
+            "<h1>{{title}}</h1>": f"<h1>{{{{title}}}}</h1>\n        <p>{notice}</p>",
+            "{{title}}": title,
+            "{{{arguments}}}": '["./game.love"]',
+            "{{memory}}": "536870912",
+            "window.onload = function () { window.focus(); };": "",
+            "</head>": '<link rel="icon" href="icon.png">\n  </head>',
+        })
+        if solo:
+            html = html.replace('<script type="text/javascript" src="game.js"></script>',
+                '<script src="web_stage_music.js"></script>\n    <script type="text/javascript" src="game.js"></script>')
+        if startup_smoke:
+            html = html.replace('<script src="web_stage_music.js"></script>',
+                '<script src="web_stage_music.js"></script>\n    <script src="web_pas_startup_smoke.js"></script>')
+        if sdk:
+            html = render(html, {
+                '<script type="text/javascript" src="game.js"></script>':
+                    '<script type="module" src="web_pas_runtime_startup.mjs"></script>',
+                '<script async type="text/javascript" src="love.js" onload="applicationLoad(this)"></script>': "",
+            })
+        if write_smoke:
+            html = html.replace('<script type="module" src="web_pas_runtime_startup.mjs"></script>',
+                '<script>window.slotboundPasWriteSmoke = true;</script>\n'
+                '    <script type="module" src="web_pas_runtime_startup.mjs"></script>')
+        loader = render(runtime_file(runtime, "src/game.js").decode(), {
+            "{{{create_file_paths}}}": "",
+            "{{{metadata}}}": json.dumps(metadata),
+        })
+        output.mkdir(parents=True, exist_ok=True)
+        (output / "theme").mkdir(exist_ok=True)
+        for name in ("love.js", "love.wasm", "theme/love.css", "theme/bg.png"):
+            (output / name).write_bytes(runtime_file(runtime, f"src/compat/{name}"))
+        (output / "LOVEJS-LICENSE.txt").write_bytes(runtime_file(runtime, "LICENSE"))
+        (output / "icon.png").write_bytes((ROOT / "project" / "icon.png").read_bytes())
+        (output / "index.html").write_text(html, encoding="utf-8")
+        (output / "game.js").write_text(loader, encoding="utf-8")
+        (output / "game.data").write_bytes(game)
+        if solo:
+            emit_stage_music(output)
+        if startup_smoke:
+            (output / "web_pas_startup_smoke.js").write_text(STARTUP_SMOKE_JS, encoding="utf-8")
+        if sdk:
+            emit_sdk(output, sdk)
+    total = sum(path.stat().st_size for path in output.rglob("*") if path.is_file())
+    print(f"Built {output}: startup game data {len(game):,} bytes; published total {total:,} bytes")
+
+
+def emit_sdk(output, package):
+    sdk_dir = output / "sdk"
+    sdk_dir.mkdir(exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as archive:
+        for member in archive.getmembers():
+            path = Path(member.name)
+            if member.isfile() and path.parent.as_posix() == "package/dist" and path.suffix == ".js":
+                (sdk_dir / path.name).write_bytes(archive.extractfile(member).read())
+        (sdk_dir / "LICENSE").write_bytes(runtime_file(archive, "LICENSE"))
+    for name in ("web_pas_runtime_startup.mjs", "web_pas_storage.mjs", "web_pas_codec.mjs"):
+        (output / name).write_bytes((ROOT / "tools" / name).read_bytes())
+
+
+def emit_stage_music(output):
+    assets = output / "stage-music"
+    assets.mkdir(exist_ok=True)
+    for old in assets.glob("stage*-*.mp3"):
+        old.unlink()
+    names = []
+    for index, path in enumerate(STAGES, 1):
+        audio = (ROOT / "project" / path).read_bytes()
+        name = f"stage-music/stage{index}-{hashlib.sha256(audio).hexdigest()}.mp3"
+        (output / name).write_bytes(audio)
+        names.append(name)
+    script = (ROOT / "tools/web_stage_music.js").read_text(encoding="utf-8")
+    (output / "web_stage_music.js").write_text(script.replace("__STAGE_ASSETS__", json.dumps(names)), encoding="utf-8")
+
+
+# The harness installs a prepared result before love.js starts. This bridge
+# only transports it into the ephemeral LÖVE mount on the synchronous request.
+STARTUP_SMOKE_JS = """
+(() => {
+  const input = window.slotboundStartupSmoke;
+  const prepared = input && {
+    status: input.status,
+    dataDirectory: input.dataDirectory === true,
+    failRead: input.failRead === true,
+    failHandoff: input.failHandoff === true,
+    bytes: input.bytes === undefined ? undefined : new Uint8Array(input.bytes)
+  };
+  const previous = Module.print || console.log.bind(console);
+  Module.print = (message) => {
+    previous(message);
+    const request = /^SLOTBOUND_PAS_STARTUP_REQUEST (.+)$/.exec(message);
+    if (request && prepared) {
+      try {
+        if (prepared.bytes !== undefined)
+          Module.FS_createDataFile(request[1], "data",
+            prepared.bytes, true, true);
+        if (prepared.dataDirectory)
+          Module.FS_createPath(request[1], "data", true, true);
+        if (prepared.failRead)
+          Module.FS_createDataFile(request[1], "fail-read", new Uint8Array(), true, true);
+        if (prepared.failHandoff) throw new Error("test handoff failure");
+        if (typeof prepared.status === "string")
+          Module.FS_createDataFile(request[1], "status",
+            new TextEncoder().encode(prepared.status), true, true);
+      } catch (_) { console.log("SLOTBOUND_PAS_STARTUP_HANDOFF_FAILED"); }
+    }
+    if (/^SLOTBOUND_PAS_STARTUP_ACCEPTED (empty|present)$/.test(message))
+      window.slotboundStartupAccepted = true;
+  };
+})();
+"""
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime-tarball", type=Path, help="Use a local love.js 11.4.1 npm tarball")
+    parser.add_argument("--sdk-tarball", type=Path, help="Use a local game-sdk 0.13.0 npm tarball")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--solo", action="store_true", help="Allow local gameplay")
+    mode.add_argument("--solo-smoke", action="store_true", help="Build a test-only playthrough")
+    mode.add_argument("--solo-pas-startup-smoke", action="store_true", help="Build test-only native startup tracer")
+    mode.add_argument("--solo-pas-runtime", action="store_true", help="Build read-only PAS startup artifact")
+    mode.add_argument("--solo-pas-write-smoke", action="store_true", help="Build test-only PAS write tracer")
+    args = parser.parse_args()
+    solo = args.solo or args.solo_smoke or args.solo_pas_startup_smoke or args.solo_pas_runtime or args.solo_pas_write_smoke
+    smoke = args.solo_smoke or args.solo_pas_startup_smoke
+    runtime = args.solo_pas_runtime or args.solo_pas_write_smoke
+    sdk = read_sdk(args.sdk_tarball) if runtime else None
+    build_preview(read_runtime(args.runtime_tarball), build_game(solo, smoke, args.solo_pas_startup_smoke, runtime, args.solo_pas_write_smoke),
+                  solo, smoke, args.solo_pas_startup_smoke, sdk, args.solo_pas_write_smoke)
