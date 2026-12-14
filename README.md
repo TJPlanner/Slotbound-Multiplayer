@@ -83,7 +83,9 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
 The RandSeed workflow runs this build and uses `dist/index.html` and its
-relative browser assets. The browser version supports local solo play.
+relative browser assets. The game canvas keeps a 16:9 aspect ratio and fits the
+available Player Shell area. Use the Player Shell fullscreen button when playing
+on RandSeed. The browser version supports local solo play.
 Online multiplayer and persistent saves are disabled.
 Generated files are ignored by Git. Keep the contents of `dist` together.
 Use a clean checkout or move existing Windows or local preview outputs out of

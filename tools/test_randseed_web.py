@@ -18,7 +18,11 @@ class RandSeedWebTests(unittest.TestCase):
         dist = root / "dist"
         html = (dist / "index.html").read_text(encoding="utf-8")
         self.assertRegex(html, r"<head\b[^>]*>")
-        self.assertIn("Slotbound - Solo Preview", html)
+        self.assertIn("<title>Slotbound</title>", html)
+        self.assertIn(build_web_menu.RANDSEED_PAGE_MARKER.decode(), html)
+        self.assertIn('<canvas id="canvas" width="1280" height="720"', html)
+        self.assertIn('role="status"', html)
+        self.assertNotRegex(html, r"<h1\b|<footer\b|Go Fullscreen|Powered By|Built with|loadingCanvas")
         expected = {
             "index.html", "icon.png", "game.js", "game.data", "love.js", "love.wasm",
             "theme/love.css", "theme/bg.png", "web_stage_music.js", "LOVEJS-LICENSE.txt",
@@ -70,6 +74,16 @@ class RandSeedWebTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "Unexpected path"):
                     build_web_menu.randseed_output()
             self.assertEqual(original.read_bytes(), b"keep")
+
+    def test_previous_and_current_randseed_outputs_can_be_rebuilt(self):
+        for header in (f"<title>{build_web_menu.SOLO_TITLE}</title>".encode(),
+                       build_web_menu.RANDSEED_PAGE_MARKER):
+            with self.subTest(header=header), TemporaryDirectory() as directory:
+                output = Path(directory) / "dist"
+                output.mkdir()
+                (output / "index.html").write_bytes(header)
+                with patch.object(build_web_menu, "DIST", output / "web-menu"):
+                    self.assertEqual(build_web_menu.randseed_output(), output)
 
 
 if __name__ == "__main__":
