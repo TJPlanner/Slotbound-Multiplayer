@@ -46,7 +46,7 @@ test('trusted host gets the canonical handshake, viewport and one ready event af
   const f = fixture();
   assert.equal(f.audio(), '1');
   assert.deepEqual(f.sent, [{ target: origin, message: {
-    type: 'RANDSEED_RUNTIME_READY', protocol, version: 1, gameId, readinessMode: 'game',
+    type: 'RANDSEED_RUNTIME_READY', protocol, version: 1, gameId, readinessMode: 'document',
   } }]);
   f.reply(init(false));
   f.tick();

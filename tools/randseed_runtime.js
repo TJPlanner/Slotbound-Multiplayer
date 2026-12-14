@@ -93,7 +93,8 @@ function createRandseedRuntime(gameWindow, host, document) {
 
   if (context) {
     gameWindow.addEventListener('message', receive);
-    stopRetry = retryRandseedReady(gameWindow, () => send('RANDSEED_RUNTIME_READY', { readinessMode: 'game' }));
+    // Let the Shell reveal our loading screen on its trusted document probe.
+    stopRetry = retryRandseedReady(gameWindow, () => send('RANDSEED_RUNTIME_READY', { readinessMode: 'document' }));
   }
 
   return {

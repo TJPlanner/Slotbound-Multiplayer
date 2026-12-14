@@ -22,13 +22,19 @@ class RandSeedWebTests(unittest.TestCase):
         self.assertIn(build_web_menu.RANDSEED_PAGE_MARKER.decode(), html)
         self.assertIn('<canvas id="canvas" width="1280" height="720"', html)
         self.assertIn('role="status"', html)
+        self.assertIn('<progress id="archive-progress" aria-label="Game files loaded"></progress>', html)
+        self.assertIn('href="randseed_loading.css"', html)
         self.assertIn('src="randseed_runtime.js"', html)
         self.assertIn(f"const archiveSize = {(dist / 'game.data').stat().st_size};", html)
+        self.assertIn("addEventListener('load', () => startGame()", html)
         self.assertNotRegex(html, r"<h1\b|<footer\b|Go Fullscreen|Powered By|Built with|loadingCanvas")
         expected = {
             "index.html", "icon.png", "game.js", "game.data", "love.js", "love.wasm",
             "theme/love.css", "theme/bg.png", "web_stage_music.js", "LOVEJS-LICENSE.txt", "randseed_runtime.js",
+            "randseed_loading.css", *build_web_menu.RANDSEED_LOADING_ASSETS,
         }
+        for name, original in build_web_menu.RANDSEED_LOADING_ASSETS.items():
+            self.assertEqual((dist / name).read_bytes(), (root / "project/src/sprites/mainmenu" / original).read_bytes())
         music = []
         for index, name in enumerate(build_web_menu.STAGES, 1):
             original = (root / "project" / name).read_bytes()
@@ -47,6 +53,7 @@ class RandSeedWebTests(unittest.TestCase):
             self.assertIn("main.lua", names)
             self.assertTrue(archive.read("main.lua").rstrip().endswith(b'require("src.randseed_audio")'))
             self.assertEqual(archive.read("src/randseed_audio.lua"), (root / "tools/randseed_audio.lua").read_bytes())
+            self.assertIn("src/audio/soundtrack/mainmenu.ogg", names)
             self.assertIn("web-solo.flag", names)
             self.assertNotIn("web-menu.flag", names)
             self.assertFalse(names.intersection(build_web_menu.STAGES))

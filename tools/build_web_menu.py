@@ -26,8 +26,13 @@ SOLO_TITLE = "Slotbound - Solo Preview"
 RANDSEED_PAGE_MARKER = b'<meta name="slotbound-build" content="randseed">'
 STAGES = [f"src/audio/soundtrack/stage{i}.mp3" for i in range(1, 7)]
 BROWSER_FILES = ("love.js", "love.wasm", "theme/love.css", "theme/bg.png")
+RANDSEED_LOADING_ASSETS = {
+    "loading-logo.png": "logo.png",
+    "loading-background.png": "mainbackground/main.png",
+}
 RANDSEED_FILES = frozenset((*BROWSER_FILES, "LOVEJS-LICENSE.txt", "icon.png",
-                           "index.html", "game.js", "game.data", "web_stage_music.js", "randseed_runtime.js"))
+                           "index.html", "game.js", "game.data", "web_stage_music.js", "randseed_runtime.js",
+                           "randseed_loading.css", *RANDSEED_LOADING_ASSETS))
 STAGE_ASSET = re.compile(r"stage-music/stage[1-6]-[a-f0-9]{64}\.mp3")
 
 
@@ -171,7 +176,11 @@ def build_randseed(package, game, output):
     html = render(template, {"{{game_data_bytes}}": str(len(game))})
     with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as runtime:
         write_browser_files(output, runtime, game, html)
-    (output / "randseed_runtime.js").write_bytes((ROOT / "tools" / "randseed_runtime.js").read_bytes())
+    for name in ("randseed_runtime.js", "randseed_loading.css"):
+        (output / name).write_bytes((ROOT / "tools" / name).read_bytes())
+    menu_assets = ROOT / "project/src/sprites/mainmenu"
+    for name, source in RANDSEED_LOADING_ASSETS.items():
+        (output / name).write_bytes((menu_assets / source).read_bytes())
     emit_stage_music(output)
     report_build(output, game)
 
