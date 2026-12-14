@@ -1,4 +1,4 @@
-"""Build the Slotbound menu-only browser preview from the pinned love.js runtime."""
+"""Build Slotbound browser previews from the pinned love.js runtime."""
 
 import argparse
 import base64
@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import tarfile
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -21,7 +22,12 @@ RUNTIME_SHA512 = (
 SDK_URL = "https://registry.npmjs.org/@randseed/game-sdk/-/game-sdk-0.13.0.tgz"
 SDK_SHA512 = "26T7hdu35E4iJcks8oHVCYOI7qffkO/bt6/9a0FYntLlBoZdyGbpkM9o27nFvrIUM5W54pvuAiiSvH3Hn7kxtw=="
 DIST = ROOT / "dist" / "web-menu"
+SOLO_TITLE = "Slotbound - Solo Preview"
 STAGES = [f"src/audio/soundtrack/stage{i}.mp3" for i in range(1, 7)]
+BROWSER_FILES = ("love.js", "love.wasm", "theme/love.css", "theme/bg.png")
+RANDSEED_FILES = frozenset((*BROWSER_FILES, "LOVEJS-LICENSE.txt", "icon.png",
+                           "index.html", "game.js", "game.data", "web_stage_music.js"))
+STAGE_ASSET = re.compile(r"stage-music/stage[1-6]-[a-f0-9]{64}\.mp3")
 
 
 def read_runtime(tarball):
@@ -95,17 +101,33 @@ def render(template, values):
     return template
 
 
-def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, write_smoke=False, writable=False, writable_smoke=False):
-    output = DIST.with_name("web-solo-pas-writable-smoke" if writable_smoke else "web-solo-pas-writable" if writable else "web-solo-pas-write-smoke" if write_smoke else "web-solo-pas-runtime" if sdk else "web-solo-pas-startup-smoke" if startup_smoke else
-                            "web-solo-smoke" if smoke else "web-solo") if solo else DIST
-    title = "Slotbound - Solo Preview" if solo else "Slotbound - Menu Preview"
-    notice = "Local solo preview. Saves are disabled." if solo else "Menu preview only. Gameplay is disabled."
-    if write_smoke:
-        title = "Slotbound - PAS Write Test"
-        notice = "Test-only checkpoint writes. Not for ordinary play."
-    if writable:
-        title = "Slotbound - PAS Integration"
-        notice = "PAS integration in progress. Gameplay saves are not yet enabled."
+def randseed_output():
+    output = DIST.parent
+    error = "RandSeed requires a clean or previously built dist directory. Move other build outputs aside."
+    if output.is_symlink() or (output.exists() and not output.is_dir()):
+        raise SystemExit(error)
+    has_output = False
+    for path in output.rglob("*"):
+        has_output = True
+        relative = path.relative_to(output).as_posix()
+        if path.is_symlink():
+            raise SystemExit(f"{error} Unexpected path: dist/{relative}")
+        if path.is_dir() and relative in {"theme", "stage-music"}:
+            continue
+        if path.is_file() and (relative in RANDSEED_FILES or STAGE_ASSET.fullmatch(relative)):
+            continue
+        raise SystemExit(f"{error} Unexpected path: dist/{relative}")
+    if has_output:
+        index = output / "index.html"
+        if not index.is_file():
+            raise SystemExit(error)
+        with index.open("rb") as html:
+            if f"<title>{SOLO_TITLE}</title>".encode() not in html.read(4096):
+                raise SystemExit(error)
+    return output
+
+
+def render_game_loader(runtime, game):
     metadata = {
         "package_uuid": hashlib.sha256(game).hexdigest(),
         "remote_package_size": len(game),
@@ -113,6 +135,24 @@ def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, wri
             {"filename": "/game.love", "start": 0, "end": len(game), "audio": False}
         ],
     }
+    return render(runtime_file(runtime, "src/game.js").decode(), {
+        "{{{create_file_paths}}}": "",
+        "{{{metadata}}}": json.dumps(metadata),
+    })
+
+
+def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, write_smoke=False, writable=False, writable_smoke=False, *, output=None):
+    if output is None:
+        output = DIST.with_name("web-solo-pas-writable-smoke" if writable_smoke else "web-solo-pas-writable" if writable else "web-solo-pas-write-smoke" if write_smoke else "web-solo-pas-runtime" if sdk else "web-solo-pas-startup-smoke" if startup_smoke else
+                                "web-solo-smoke" if smoke else "web-solo") if solo else DIST
+    title = SOLO_TITLE if solo else "Slotbound - Menu Preview"
+    notice = "Local solo preview. Saves are disabled." if solo else "Menu preview only. Gameplay is disabled."
+    if write_smoke:
+        title = "Slotbound - PAS Write Test"
+        notice = "Test-only checkpoint writes. Not for ordinary play."
+    if writable:
+        title = "Slotbound - PAS Integration"
+        notice = "PAS integration in progress. Gameplay saves are not yet enabled."
     with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as runtime:
         html = render(runtime_file(runtime, "src/compat/index.html").decode(), {
             "<h1>{{title}}</h1>": f"<h1>{{{{title}}}}</h1>\n        <p>{notice}</p>",
@@ -142,13 +182,10 @@ def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, wri
             html = html.replace('<script type="module" src="web_pas_runtime_startup.mjs"></script>',
                 '<script>window.slotboundPasWritable = true;</script>\n'
                 '    <script type="module" src="web_pas_runtime_startup.mjs"></script>')
-        loader = render(runtime_file(runtime, "src/game.js").decode(), {
-            "{{{create_file_paths}}}": "",
-            "{{{metadata}}}": json.dumps(metadata),
-        })
+        loader = render_game_loader(runtime, game)
         output.mkdir(parents=True, exist_ok=True)
         (output / "theme").mkdir(exist_ok=True)
-        for name in ("love.js", "love.wasm", "theme/love.css", "theme/bg.png"):
+        for name in BROWSER_FILES:
             (output / name).write_bytes(runtime_file(runtime, f"src/compat/{name}"))
         (output / "LOVEJS-LICENSE.txt").write_bytes(runtime_file(runtime, "LICENSE"))
         (output / "icon.png").write_bytes((ROOT / "project" / "icon.png").read_bytes())
@@ -237,6 +274,7 @@ if __name__ == "__main__":
     parser.add_argument("--sdk-tarball", type=Path, help="Use a local game-sdk 0.13.0 npm tarball")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--solo", action="store_true", help="Allow local gameplay")
+    mode.add_argument("--randseed", action="store_true", help="Export the local solo game to dist for RandSeed")
     mode.add_argument("--solo-smoke", action="store_true", help="Build a test-only playthrough")
     mode.add_argument("--solo-pas-startup-smoke", action="store_true", help="Build test-only native startup tracer")
     mode.add_argument("--solo-pas-runtime", action="store_true", help="Build read-only PAS startup artifact")
@@ -244,6 +282,11 @@ if __name__ == "__main__":
     mode.add_argument("--solo-pas-writable", action="store_true", help="Build incomplete writable PAS integration")
     mode.add_argument("--solo-pas-writable-smoke", action="store_true", help="Build test-only writable PAS gameplay tracer")
     args = parser.parse_args()
+    if args.randseed:
+        output = randseed_output()
+        build_preview(read_runtime(args.runtime_tarball), build_game(solo=True, smoke=False),
+                      solo=True, smoke=False, output=output)
+        raise SystemExit(0)
     writable = args.solo_pas_writable or args.solo_pas_writable_smoke
     solo = args.solo or args.solo_smoke or args.solo_pas_startup_smoke or args.solo_pas_runtime or args.solo_pas_write_smoke or writable
     smoke = args.solo_smoke or args.solo_pas_startup_smoke
