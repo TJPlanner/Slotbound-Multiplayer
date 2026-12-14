@@ -45,20 +45,18 @@ class RandSeedWebTests(unittest.TestCase):
             self.assertFalse(any(re.search(r"(^native/|\.(exe|dll)$|^web-(pas-|solo-smoke))", name) for name in names))
 
     def test_other_builds_are_left_intact(self):
-        with TemporaryDirectory() as directory:
-            output = Path(directory) / "dist"
-            output.mkdir()
-            with patch.object(build_web_menu, "DIST", output / "web-menu"):
-                self.assertEqual(build_web_menu.randseed_output(), output)
-                for name in ("Slotbound.exe", "web-solo/index.html", "index.html"):
-                    with self.subTest(name=name):
-                        path = output / name
-                        path.parent.mkdir(exist_ok=True)
-                        path.write_bytes(b"keep")
-                        with self.assertRaisesRegex(SystemExit, "Move other build outputs aside"):
-                            build_web_menu.randseed_output()
-                        self.assertEqual(path.read_bytes(), b"keep")
-                        path.unlink()
+        for name in ("Slotbound.exe", "web-solo/index.html", "index.html"):
+            with self.subTest(name=name), TemporaryDirectory() as directory:
+                output = Path(directory) / "dist"
+                output.mkdir()
+                with patch.object(build_web_menu, "DIST", output / "web-menu"):
+                    self.assertEqual(build_web_menu.randseed_output(), output)
+                    path = output / name
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_bytes(b"keep")
+                    with self.assertRaisesRegex(SystemExit, "Move other build outputs aside"):
+                        build_web_menu.randseed_output()
+                    self.assertEqual(path.read_bytes(), b"keep")
 
     def test_symlink_is_never_reused(self):
         with TemporaryDirectory() as directory:

@@ -127,6 +127,20 @@ def randseed_output():
     return output
 
 
+def render_game_loader(runtime, game):
+    metadata = {
+        "package_uuid": hashlib.sha256(game).hexdigest(),
+        "remote_package_size": len(game),
+        "files": [
+            {"filename": "/game.love", "start": 0, "end": len(game), "audio": False}
+        ],
+    }
+    return render(runtime_file(runtime, "src/game.js").decode(), {
+        "{{{create_file_paths}}}": "",
+        "{{{metadata}}}": json.dumps(metadata),
+    })
+
+
 def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, write_smoke=False, writable=False, writable_smoke=False, *, output=None):
     if output is None:
         output = DIST.with_name("web-solo-pas-writable-smoke" if writable_smoke else "web-solo-pas-writable" if writable else "web-solo-pas-write-smoke" if write_smoke else "web-solo-pas-runtime" if sdk else "web-solo-pas-startup-smoke" if startup_smoke else
@@ -139,13 +153,6 @@ def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, wri
     if writable:
         title = "Slotbound - PAS Integration"
         notice = "PAS integration in progress. Gameplay saves are not yet enabled."
-    metadata = {
-        "package_uuid": hashlib.sha256(game).hexdigest(),
-        "remote_package_size": len(game),
-        "files": [
-            {"filename": "/game.love", "start": 0, "end": len(game), "audio": False}
-        ],
-    }
     with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as runtime:
         html = render(runtime_file(runtime, "src/compat/index.html").decode(), {
             "<h1>{{title}}</h1>": f"<h1>{{{{title}}}}</h1>\n        <p>{notice}</p>",
@@ -175,10 +182,7 @@ def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, wri
             html = html.replace('<script type="module" src="web_pas_runtime_startup.mjs"></script>',
                 '<script>window.slotboundPasWritable = true;</script>\n'
                 '    <script type="module" src="web_pas_runtime_startup.mjs"></script>')
-        loader = render(runtime_file(runtime, "src/game.js").decode(), {
-            "{{{create_file_paths}}}": "",
-            "{{{metadata}}}": json.dumps(metadata),
-        })
+        loader = render_game_loader(runtime, game)
         output.mkdir(parents=True, exist_ok=True)
         (output / "theme").mkdir(exist_ok=True)
         for name in BROWSER_FILES:
