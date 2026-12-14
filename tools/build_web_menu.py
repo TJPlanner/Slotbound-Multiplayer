@@ -27,7 +27,7 @@ RANDSEED_PAGE_MARKER = b'<meta name="slotbound-build" content="randseed">'
 STAGES = [f"src/audio/soundtrack/stage{i}.mp3" for i in range(1, 7)]
 BROWSER_FILES = ("love.js", "love.wasm", "theme/love.css", "theme/bg.png")
 RANDSEED_FILES = frozenset((*BROWSER_FILES, "LOVEJS-LICENSE.txt", "icon.png",
-                           "index.html", "game.js", "game.data", "web_stage_music.js"))
+                           "index.html", "game.js", "game.data", "web_stage_music.js", "randseed_runtime.js"))
 STAGE_ASSET = re.compile(r"stage-music/stage[1-6]-[a-f0-9]{64}\.mp3")
 
 
@@ -53,7 +53,7 @@ def read_sdk(tarball):
     return package
 
 
-def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_smoke=False, writable=False, writable_smoke=False):
+def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_smoke=False, writable=False, writable_smoke=False, *, randseed=False):
     project = ROOT / "project"
     archive = io.BytesIO()
     with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=1) as game:
@@ -70,10 +70,15 @@ def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_sm
                     text = path.read_bytes().decode("utf-8")
                     if (smoke or startup_runtime) and relative.as_posix() == "main.lua":
                         text += '\nassert(love.filesystem.load("web-solo-smoke.lua"))()\n'
+                    if randseed and relative.as_posix() == "main.lua":
+                        text += '\nrequire("src.randseed_audio")\n'
                     game.writestr(relative.as_posix(), normalize_table_keys(text, relative))
                 else:
                     game.write(path, relative.as_posix())
         game.writestr("web-solo.flag" if solo else "web-menu.flag", "browser-preview\n")
+        if randseed:
+            audio_bridge = (ROOT / "tools" / "randseed_audio.lua").read_bytes()
+            game.writestr("src/randseed_audio.lua", audio_bridge)
         if smoke or startup_runtime:
             game.write(ROOT / "tools" / "verify_web_solo.lua", "web-solo-smoke.lua")
         if startup_smoke:
@@ -162,9 +167,11 @@ def report_build(output, game):
 
 
 def build_randseed(package, game, output):
-    html = (ROOT / "tools" / "randseed_index.html").read_text(encoding="utf-8")
+    template = (ROOT / "tools" / "randseed_index.html").read_text(encoding="utf-8")
+    html = render(template, {"{{game_data_bytes}}": str(len(game))})
     with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as runtime:
         write_browser_files(output, runtime, game, html)
+    (output / "randseed_runtime.js").write_bytes((ROOT / "tools" / "randseed_runtime.js").read_bytes())
     emit_stage_music(output)
     report_build(output, game)
 
@@ -301,7 +308,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.randseed:
         output = randseed_output()
-        build_randseed(read_runtime(args.runtime_tarball), build_game(solo=True, smoke=False), output)
+        build_randseed(read_runtime(args.runtime_tarball), build_game(solo=True, smoke=False, randseed=True), output)
         raise SystemExit(0)
     writable = args.solo_pas_writable or args.solo_pas_writable_smoke
     solo = args.solo or args.solo_smoke or args.solo_pas_startup_smoke or args.solo_pas_runtime or args.solo_pas_write_smoke or writable
