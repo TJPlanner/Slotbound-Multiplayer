@@ -23,10 +23,16 @@ SDK_URL = "https://registry.npmjs.org/@randseed/game-sdk/-/game-sdk-0.13.0.tgz"
 SDK_SHA512 = "26T7hdu35E4iJcks8oHVCYOI7qffkO/bt6/9a0FYntLlBoZdyGbpkM9o27nFvrIUM5W54pvuAiiSvH3Hn7kxtw=="
 DIST = ROOT / "dist" / "web-menu"
 SOLO_TITLE = "Slotbound - Solo Preview"
+RANDSEED_PAGE_MARKER = b'<meta name="slotbound-build" content="randseed">'
 STAGES = [f"src/audio/soundtrack/stage{i}.mp3" for i in range(1, 7)]
 BROWSER_FILES = ("love.js", "love.wasm", "theme/love.css", "theme/bg.png")
+RANDSEED_LOADING_ASSETS = {
+    "loading-logo.png": "logo.png",
+    "loading-background.png": "mainbackground/main.png",
+}
 RANDSEED_FILES = frozenset((*BROWSER_FILES, "LOVEJS-LICENSE.txt", "icon.png",
-                           "index.html", "game.js", "game.data", "web_stage_music.js"))
+                           "index.html", "game.js", "game.data", "web_stage_music.js", "randseed_runtime.js",
+                           "randseed_loading.css", *RANDSEED_LOADING_ASSETS))
 STAGE_ASSET = re.compile(r"stage-music/stage[1-6]-[a-f0-9]{64}\.mp3")
 
 
@@ -52,7 +58,7 @@ def read_sdk(tarball):
     return package
 
 
-def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_smoke=False, writable=False, writable_smoke=False):
+def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_smoke=False, writable=False, writable_smoke=False, *, randseed=False):
     project = ROOT / "project"
     archive = io.BytesIO()
     with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=1) as game:
@@ -69,10 +75,15 @@ def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_sm
                     text = path.read_bytes().decode("utf-8")
                     if (smoke or startup_runtime) and relative.as_posix() == "main.lua":
                         text += '\nassert(love.filesystem.load("web-solo-smoke.lua"))()\n'
+                    if randseed and relative.as_posix() == "main.lua":
+                        text += '\nrequire("src.randseed_audio")\n'
                     game.writestr(relative.as_posix(), normalize_table_keys(text, relative))
                 else:
                     game.write(path, relative.as_posix())
         game.writestr("web-solo.flag" if solo else "web-menu.flag", "browser-preview\n")
+        if randseed:
+            audio_bridge = (ROOT / "tools" / "randseed_audio.lua").read_bytes()
+            game.writestr("src/randseed_audio.lua", audio_bridge)
         if smoke or startup_runtime:
             game.write(ROOT / "tools" / "verify_web_solo.lua", "web-solo-smoke.lua")
         if startup_smoke:
@@ -122,7 +133,8 @@ def randseed_output():
         if not index.is_file():
             raise SystemExit(error)
         with index.open("rb") as html:
-            if f"<title>{SOLO_TITLE}</title>".encode() not in html.read(4096):
+            header = html.read(4096)
+            if RANDSEED_PAGE_MARKER not in header and f"<title>{SOLO_TITLE}</title>".encode() not in header:
                 raise SystemExit(error)
     return output
 
@@ -141,10 +153,41 @@ def render_game_loader(runtime, game):
     })
 
 
-def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, write_smoke=False, writable=False, writable_smoke=False, *, output=None):
-    if output is None:
-        output = DIST.with_name("web-solo-pas-writable-smoke" if writable_smoke else "web-solo-pas-writable" if writable else "web-solo-pas-write-smoke" if write_smoke else "web-solo-pas-runtime" if sdk else "web-solo-pas-startup-smoke" if startup_smoke else
-                                "web-solo-smoke" if smoke else "web-solo") if solo else DIST
+def write_browser_files(output, runtime, game, html):
+    loader = render_game_loader(runtime, game)
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "theme").mkdir(exist_ok=True)
+    for name in BROWSER_FILES:
+        (output / name).write_bytes(runtime_file(runtime, f"src/compat/{name}"))
+    (output / "LOVEJS-LICENSE.txt").write_bytes(runtime_file(runtime, "LICENSE"))
+    (output / "icon.png").write_bytes((ROOT / "project" / "icon.png").read_bytes())
+    (output / "index.html").write_text(html, encoding="utf-8")
+    (output / "game.js").write_text(loader, encoding="utf-8")
+    (output / "game.data").write_bytes(game)
+
+
+def report_build(output, game):
+    total = sum(path.stat().st_size for path in output.rglob("*") if path.is_file())
+    print(f"Built {output}: startup game data {len(game):,} bytes; published total {total:,} bytes")
+
+
+def build_randseed(package, game, output):
+    template = (ROOT / "tools" / "randseed_index.html").read_text(encoding="utf-8")
+    html = render(template, {"{{game_data_bytes}}": str(len(game))})
+    with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as runtime:
+        write_browser_files(output, runtime, game, html)
+    for name in ("randseed_runtime.js", "randseed_loading.css"):
+        (output / name).write_bytes((ROOT / "tools" / name).read_bytes())
+    menu_assets = ROOT / "project/src/sprites/mainmenu"
+    for name, source in RANDSEED_LOADING_ASSETS.items():
+        (output / name).write_bytes((menu_assets / source).read_bytes())
+    emit_stage_music(output)
+    report_build(output, game)
+
+
+def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, write_smoke=False, writable=False, writable_smoke=False):
+    output = DIST.with_name("web-solo-pas-writable-smoke" if writable_smoke else "web-solo-pas-writable" if writable else "web-solo-pas-write-smoke" if write_smoke else "web-solo-pas-runtime" if sdk else "web-solo-pas-startup-smoke" if startup_smoke else
+                            "web-solo-smoke" if smoke else "web-solo") if solo else DIST
     title = SOLO_TITLE if solo else "Slotbound - Menu Preview"
     notice = "Local solo preview. Saves are disabled." if solo else "Menu preview only. Gameplay is disabled."
     if write_smoke:
@@ -182,24 +225,14 @@ def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, wri
             html = html.replace('<script type="module" src="web_pas_runtime_startup.mjs"></script>',
                 '<script>window.slotboundPasWritable = true;</script>\n'
                 '    <script type="module" src="web_pas_runtime_startup.mjs"></script>')
-        loader = render_game_loader(runtime, game)
-        output.mkdir(parents=True, exist_ok=True)
-        (output / "theme").mkdir(exist_ok=True)
-        for name in BROWSER_FILES:
-            (output / name).write_bytes(runtime_file(runtime, f"src/compat/{name}"))
-        (output / "LOVEJS-LICENSE.txt").write_bytes(runtime_file(runtime, "LICENSE"))
-        (output / "icon.png").write_bytes((ROOT / "project" / "icon.png").read_bytes())
-        (output / "index.html").write_text(html, encoding="utf-8")
-        (output / "game.js").write_text(loader, encoding="utf-8")
-        (output / "game.data").write_bytes(game)
+        write_browser_files(output, runtime, game, html)
         if solo:
             emit_stage_music(output)
         if startup_smoke:
             (output / "web_pas_startup_smoke.js").write_text(STARTUP_SMOKE_JS, encoding="utf-8")
         if sdk:
             emit_sdk(output, sdk)
-    total = sum(path.stat().st_size for path in output.rglob("*") if path.is_file())
-    print(f"Built {output}: startup game data {len(game):,} bytes; published total {total:,} bytes")
+    report_build(output, game)
 
 
 def emit_sdk(output, package):
@@ -284,8 +317,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.randseed:
         output = randseed_output()
-        build_preview(read_runtime(args.runtime_tarball), build_game(solo=True, smoke=False),
-                      solo=True, smoke=False, output=output)
+        build_randseed(read_runtime(args.runtime_tarball), build_game(solo=True, smoke=False, randseed=True), output)
         raise SystemExit(0)
     writable = args.solo_pas_writable or args.solo_pas_writable_smoke
     solo = args.solo or args.solo_smoke or args.solo_pas_startup_smoke or args.solo_pas_runtime or args.solo_pas_write_smoke or writable
