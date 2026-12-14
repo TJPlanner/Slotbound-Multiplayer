@@ -72,6 +72,23 @@ Serve the complete output directory from the same origin; the build prints
 startup game-data bytes and aggregate published bytes separately. The split
 does not reduce total published audio bytes. Menu-only and desktop are unchanged.
 
+### RandSeed browser build
+
+Use Node.js, npm, and Python 3 to build the playable solo preview for RandSeed:
+
+```sh
+npm ci
+npm run build
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
+```
+
+The RandSeed workflow runs this build and uses `dist/index.html` and its
+relative browser assets. The browser version supports local solo play.
+Online multiplayer and persistent saves are disabled.
+Generated files are ignored by Git. Keep the contents of `dist` together.
+Use a clean checkout or move existing Windows or local preview outputs out of
+`dist` before building. You can rerun the build in its own output directory.
+
 To compare the Lua backend with the C reference, run
 `python3 tools/verify_web_luck.py` on Linux with `cc` and `lua5.1` installed
 (override either command with `CC` or `LUA`). To exercise the first Nudge wave
