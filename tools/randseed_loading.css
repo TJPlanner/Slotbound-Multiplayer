@@ -1,0 +1,88 @@
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #090909;
+  color: #fff3e5;
+}
+
+body { display: grid; place-items: center; }
+
+canvas {
+  display: block;
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: auto;
+  aspect-ratio: 16 / 9;
+  visibility: hidden;
+  touch-action: none;
+}
+
+canvas[data-ready] { visibility: visible; }
+canvas:focus-visible { outline: 2px solid #fff3e5; outline-offset: -2px; }
+
+#startup {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: 16px;
+  background:
+    linear-gradient(#251d2980, #170f1b9e),
+    #302335 url("loading-background.png") center / cover no-repeat;
+  image-rendering: pixelated;
+}
+
+[hidden] { display: none !important; }
+
+.loading-panel {
+  display: grid;
+  gap: 12px;
+  box-sizing: border-box;
+  width: min(100%, 384px);
+  padding: clamp(12px, 4vw, 22px);
+  border: 3px solid #c6a2a4;
+  box-shadow: 0 0 0 3px #241a2a, 0 6px 0 3px #141019;
+  background: #2b2131;
+  font: 600 clamp(0.8125rem, 3.7vw, 1rem) ui-monospace, monospace;
+}
+
+.loading-logo {
+  display: block;
+  justify-self: center;
+  width: min(100%, 288px);
+  height: auto;
+}
+
+.loading-readout { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
+#status { margin: 0; }
+#percentage { margin-inline-start: auto; color: #ffdaa0; }
+
+#archive-progress {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 20px;
+  border: 2px solid #c6a2a4;
+  background: #120e18;
+  accent-color: #ffc37c;
+}
+
+#archive-progress::-webkit-progress-bar { background: #120e18; }
+#archive-progress::-webkit-progress-value {
+  background: repeating-linear-gradient(90deg, #ffc37c 0 10px, #eaa25c 10px 12px);
+}
+#archive-progress::-moz-progress-bar {
+  background: repeating-linear-gradient(90deg, #ffc37c 0 10px, #eaa25c 10px 12px);
+}
+
+#retry {
+  justify-self: start;
+  padding: 5px 12px;
+  border: 2px solid #fff3e5;
+  background: #ffc37c;
+  color: #251a28;
+  font: inherit;
+  cursor: pointer;
+}

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="slotbound-build" content="randseed">
+  <title>Slotbound</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="randseed_loading.css">
+</head>
+<body>
+  <canvas id="canvas" width="1280" height="720" tabindex="0" aria-label="Slotbound game"></canvas>
+  <main id="startup" aria-label="Slotbound startup">
+    <section class="loading-panel">
+      <img class="loading-logo" src="loading-logo.png" alt="Slotbound" width="160" height="60">
+      <div class="loading-readout">
+        <p id="status" role="status">Loading game files…</p>
+        <span id="percentage" aria-hidden="true"></span>
+      </div>
+      <progress id="archive-progress" aria-label="Game files loaded"></progress>
+      <button id="retry" type="button" hidden>Retry</button>
+    </section>
+  </main>
+  <script src="randseed_runtime.js"></script>
+  <script>
+    const canvas = document.querySelector('#canvas');
+    const startup = document.querySelector('#startup');
+    const status = document.querySelector('#status');
+    const retry = document.querySelector('#retry');
+    const progress = document.querySelector('#archive-progress');
+    const percentage = document.querySelector('#percentage');
+    const archiveSize = {{game_data_bytes}};
+    const idleTimeout = 120000;
+    let ready = false;
+    let failed = false;
+    let runtime;
+    let deadline = setTimeout(showFailure, idleTimeout);
+
+    function showFailure() {
+      if (failed) return;
+      failed = true;
+      clearTimeout(deadline);
+      delete canvas.dataset.ready;
+      startup.hidden = false;
+      status.textContent = ready ? 'The game stopped. Retry to restart.' : 'Could not load the game.';
+      progress.hidden = true;
+      percentage.hidden = true;
+      retry.hidden = false;
+    }
+
+    function showArchiveProgress(loaded) {
+      progress.max = archiveSize;
+      progress.value = loaded;
+      percentage.textContent = `${Math.floor(100 * loaded / archiveSize)}%`;
+      if (loaded < archiveSize) return;
+      status.textContent = 'Preparing the menu and music…';
+    }
+
+    function handleOutput(message) {
+      console.log(message);
+      if (message.startsWith('SLOTBOUND_WEB_ERROR ')) showFailure();
+      if (failed || ready || !message.startsWith('SLOTBOUND_WEB_MENU_READY ')) return;
+      ready = true;
+      clearTimeout(deadline);
+      startup.hidden = true;
+      canvas.dataset.ready = '';
+      runtime.markReady();
+    }
+
+    retry.addEventListener('click', () => location.reload());
+    canvas.addEventListener('pointerdown', () => canvas.focus({ preventScroll: true }));
+    canvas.addEventListener('contextmenu', event => event.preventDefault());
+    for (const type of ['keydown', 'keyup', 'mousedown', 'mouseup', 'touchstart', 'touchend']) {
+      window.addEventListener(type, event => {
+        if (!ready || failed) event.stopImmediatePropagation();
+      }, { capture: true });
+    }
+    canvas.addEventListener('keydown', event => {
+      if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        event.preventDefault();
+      }
+    });
+    canvas.addEventListener('webglcontextlost', event => {
+      event.preventDefault();
+      showFailure();
+    });
+    window.addEventListener('error', event => {
+      if (ready || !event.filename) return;
+      const script = new URL(event.filename, location.href);
+      if (script.origin === location.origin && /\/(?:game|love|web_stage_music)\.js$/.test(script.pathname)) {
+        showFailure();
+      }
+    });
+
+    var Module = {
+      canvas,
+      arguments: ['./game.love'],
+      INITIAL_MEMORY: 536870912,
+      print: handleOutput,
+      printErr: console.error.bind(console),
+      onAbort: showFailure,
+      preRun: [() => runtime.mountAudio(Module)],
+      onRuntimeInitialized() {
+        if (!failed && this.finishedDataFileDownloads === 1) showArchiveProgress(archiveSize);
+      },
+      setStatus() {
+        if (ready || failed) return;
+        const download = this.dataFileDownloads?.['game.data'];
+        if (download?.total === archiveSize && runtime.reportLoadingProgress(download.loaded, archiveSize)) {
+          showArchiveProgress(download.loaded);
+          clearTimeout(deadline);
+          deadline = setTimeout(showFailure, idleTimeout);
+        }
+      },
+    };
+
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.onload = resolve;
+        script.onerror = reject;
+        document.body.append(script);
+      });
+    }
+
+    async function startGame() {
+      for (const src of ['web_stage_music.js', 'game.js', 'love.js']) {
+        await loadScript(src);
+        if (failed) return;
+      }
+      await Love(Module);
+    }
+
+    try {
+      runtime = createRandseedRuntime(window, parent, document);
+      // The inline loader may render as soon as the Player Shell sees document load.
+      window.addEventListener('load', () => startGame().catch(showFailure), { once: true });
+    } catch {
+      showFailure();
+    }
+  </script>
+</body>
+</html>
