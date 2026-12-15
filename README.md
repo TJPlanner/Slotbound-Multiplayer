@@ -87,7 +87,12 @@ relative browser assets. The game canvas keeps a 16:9 aspect ratio and fits the
 available Player Shell area. Slotbound's loading screen shows each startup
 stage and reports the measured archive download when an intermediate byte
 count is available. Cached launches advance through the same stages without
-a download percentage. The menu soundtrack comes from that same archive.
+a download percentage. The loading screen is part of the first document, and
+the required engine scripts download together after the document loads. A
+completed Connected stage appears when the Player Shell handshake succeeds.
+The RandSeed build goes from this loader to the interactive menu without the
+desktop logo animation, and its menu omits the Discord link. The menu
+soundtrack comes from the same game archive.
 The menu opens even if audio is unavailable. Your browser may require an
 interaction with the game before playing audio. The Player Shell fullscreen
 and mute controls apply to the game. Host mute covers music and sound effects
