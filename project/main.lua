@@ -7916,7 +7916,7 @@ function love.load(a1)
 
 	love.graphics.setBackgroundColor(0.0392156862745098, 0.0392156862745098, 0.0392156862745098, 1)
 
-	if s9 ~= nil and StartupSplash and StartupSplash.load then
+	if not webMenu.randseedRelease and s9 ~= nil and StartupSplash and StartupSplash.load then
 		StartupSplash.load()
 	end
 
