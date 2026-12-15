@@ -6,6 +6,7 @@ local Constants = require("src.data.constants")
 local Config = require("src.ui.config")
 local Language = require("src.data.language")
 local FontResolver = require("src.data.font_resolver")
+local webMenu = require("src.web_menu_build")
 local M = {}
 local ui
 local s1
@@ -2656,25 +2657,27 @@ local function fn47()
 		img4 = v3
 	end
 
-	local v4 = {
-		"src/sprites/icons/menu/discord.png",
-		"sprites/icons/menu/discord.png"
-	}
-	local v5 = false
-	local v6
+	if not webMenu.randseedRelease then
+		local v4 = {
+			"src/sprites/icons/menu/discord.png",
+			"sprites/icons/menu/discord.png"
+		}
+		local v5 = false
+		local v6
 
-	for j, item2 in ipairs(v4) do
-		v5, v6 = pcall(love.graphics.newImage, item2)
+		for j, item2 in ipairs(v4) do
+			v5, v6 = pcall(love.graphics.newImage, item2)
+
+			if v5 and v6 then
+				break
+			end
+		end
 
 		if v5 and v6 then
-			break
+			v6:setFilter("nearest", "nearest")
+
+			img3 = v6
 		end
-	end
-
-	if v5 and v6 then
-		v6:setFilter("nearest", "nearest")
-
-		img3 = v6
 	end
 
 	local v7 = {

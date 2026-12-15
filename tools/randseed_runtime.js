@@ -51,7 +51,7 @@ function randseedLoadingProgress(clock, send) {
   };
 }
 
-function createRandseedRuntime(gameWindow, host, document) {
+function createRandseedRuntime(gameWindow, host, document, onConnected) {
   const context = randseedRuntimeContext(gameWindow, host, document);
   const audible = '0'.charCodeAt(0);
   const mutedByte = '1'.charCodeAt(0);
@@ -85,6 +85,7 @@ function createRandseedRuntime(gameWindow, host, document) {
       stopRetry();
       send('RANDSEED_RUNTIME_VIEWPORT', { viewport: { designWidth: 1280, designHeight: 720, resizeMode: 'responsive' } });
       publishGameReady();
+      onConnected?.();
     } else if (connected && message.type === 'RANDSEED_RUNTIME_EVENT' && message.event === 'state.changed'
       && (!('gameId' in message) || message.gameId === context.gameId)) {
       muteByte[0] = muted ? mutedByte : audible;

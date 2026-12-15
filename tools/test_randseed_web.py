@@ -1,5 +1,6 @@
 """Verify the artifact produced by npm run build."""
 
+from base64 import b64decode
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -22,19 +23,24 @@ class RandSeedWebTests(unittest.TestCase):
         self.assertIn(build_web_menu.RANDSEED_PAGE_MARKER.decode(), html)
         self.assertIn('<canvas id="canvas" width="1280" height="720"', html)
         self.assertIn('role="status"', html)
-        self.assertIn('<progress id="archive-progress" aria-label="Game files loaded"></progress>', html)
-        self.assertIn('href="randseed_loading.css"', html)
-        self.assertIn('src="randseed_runtime.js"', html)
+        self.assertIn('<progress id="archive-progress" aria-label="Startup activity"></progress>', html)
+        self.assertIn('<ol id="loading-steps" class="loading-steps" aria-label="Startup stages">', html)
+        self.assertIn('<li id="connected-step" data-complete hidden>Connected</li>', html)
+        self.assertNotRegex(html, r'<script\b[^>]*\bsrc=|<link\b[^>]*\brel="stylesheet"|\{\{[a-z_]+\}\}')
+        self.assertIn((root / "tools/randseed_runtime.js").read_text(encoding="utf-8"), html)
+        self.assertIn((root / "tools/randseed_progress.js").read_text(encoding="utf-8"), html)
         self.assertIn(f"const archiveSize = {(dist / 'game.data').stat().st_size};", html)
         self.assertIn("addEventListener('load', () => startGame()", html)
         self.assertNotRegex(html, r"<h1\b|<footer\b|Go Fullscreen|Powered By|Built with|loadingCanvas")
         expected = {
             "index.html", "icon.png", "game.js", "game.data", "love.js", "love.wasm",
-            "theme/love.css", "theme/bg.png", "web_stage_music.js", "LOVEJS-LICENSE.txt", "randseed_runtime.js",
-            "randseed_loading.css", *build_web_menu.RANDSEED_LOADING_ASSETS,
+            "theme/love.css", "theme/bg.png", "web_stage_music.js", "LOVEJS-LICENSE.txt",
         }
-        for name, original in build_web_menu.RANDSEED_LOADING_ASSETS.items():
-            self.assertEqual((dist / name).read_bytes(), (root / "project/src/sprites/mainmenu" / original).read_bytes())
+        images = re.findall(r'data:image/png;base64,([A-Za-z0-9+/=]+)', html)
+        self.assertEqual([b64decode(image, validate=True) for image in images], [
+            (root / "project/src/sprites/mainmenu" / name).read_bytes()
+            for name in ("mainbackground/main.png", "logo.png")
+        ])
         music = []
         for index, name in enumerate(build_web_menu.STAGES, 1):
             original = (root / "project" / name).read_bytes()
@@ -46,6 +52,10 @@ class RandSeedWebTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         stage_bridge = (dist / "web_stage_music.js").read_text(encoding="utf-8")
         self.assertIn(json.dumps(music), stage_bridge)
+        loader = (dist / "game.js").read_text(encoding="utf-8")
+        for hook in ("selectPackage(false)", "selectPackage(true)", "archiveProgress(xhr, event)",
+                     "archiveReceived(packageData?.byteLength)"):
+            self.assertEqual(loader.count(f"Module.slotboundProgress.{hook}"), 1)
         with (dist / "love.wasm").open("rb") as wasm:
             self.assertEqual(wasm.read(4), b"\0asm")
         with ZipFile(dist / "game.data") as archive:
@@ -55,6 +65,7 @@ class RandSeedWebTests(unittest.TestCase):
             self.assertEqual(archive.read("src/randseed_audio.lua"), (root / "tools/randseed_audio.lua").read_bytes())
             self.assertIn("src/audio/soundtrack/mainmenu.ogg", names)
             self.assertIn("web-solo.flag", names)
+            self.assertEqual(archive.read("web-randseed.flag"), b"randseed-release\n")
             self.assertNotIn("web-menu.flag", names)
             self.assertFalse(names.intersection(build_web_menu.STAGES))
             self.assertFalse(any(re.search(r"(^native/|\.(exe|dll)$|^web-(pas-|solo-smoke))", name) for name in names))
@@ -72,6 +83,22 @@ class RandSeedWebTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "Move other build outputs aside"):
                         build_web_menu.randseed_output()
                     self.assertEqual(path.read_bytes(), b"keep")
+
+    def test_package_hook_fails_on_template_drift(self):
+        with self.assertRaisesRegex(ValueError, "Expected one love.js package hook"):
+            build_web_menu.observe_randseed_package("unrecognized package loader")
+
+    def test_nonrelease_archives_do_not_inherit_randseed_flag(self):
+        from io import BytesIO
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "project"
+            project.mkdir()
+            (project / "web-randseed.flag").write_text("stray flag", encoding="utf-8")
+            for solo in (True, False):
+                with self.subTest(solo=solo), patch.object(build_web_menu, "ROOT", root):
+                    with ZipFile(BytesIO(build_web_menu.build_game(solo, smoke=False))) as archive:
+                        self.assertEqual(archive.namelist(), ["web-solo.flag" if solo else "web-menu.flag"])
 
     def test_symlink_is_never_reused(self):
         with TemporaryDirectory() as directory:

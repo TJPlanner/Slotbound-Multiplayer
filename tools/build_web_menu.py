@@ -26,13 +26,10 @@ SOLO_TITLE = "Slotbound - Solo Preview"
 RANDSEED_PAGE_MARKER = b'<meta name="slotbound-build" content="randseed">'
 STAGES = [f"src/audio/soundtrack/stage{i}.mp3" for i in range(1, 7)]
 BROWSER_FILES = ("love.js", "love.wasm", "theme/love.css", "theme/bg.png")
-RANDSEED_LOADING_ASSETS = {
-    "loading-logo.png": "logo.png",
-    "loading-background.png": "mainbackground/main.png",
-}
+LEGACY_RANDSEED_LOADER_FILES = ("loading-logo.png", "loading-background.png", "randseed_loading.css",
+                               "randseed_runtime.js", "randseed_progress.js")
 RANDSEED_FILES = frozenset((*BROWSER_FILES, "LOVEJS-LICENSE.txt", "icon.png",
-                           "index.html", "game.js", "game.data", "web_stage_music.js", "randseed_runtime.js",
-                           "randseed_loading.css", *RANDSEED_LOADING_ASSETS))
+                           "index.html", "game.js", "game.data", "web_stage_music.js", *LEGACY_RANDSEED_LOADER_FILES))
 STAGE_ASSET = re.compile(r"stage-music/stage[1-6]-[a-f0-9]{64}\.mp3")
 
 
@@ -70,7 +67,7 @@ def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_sm
                 continue
             if solo and relative.as_posix() in STAGES:
                 continue
-            if path.is_file() and path.name not in {"web-menu.flag", "web-solo.flag"} and path.suffix not in {".dll", ".exe", ".log"}:
+            if path.is_file() and path.name not in {"web-menu.flag", "web-solo.flag", "web-randseed.flag"} and path.suffix not in {".dll", ".exe", ".log"}:
                 if path.suffix == ".lua":
                     text = path.read_bytes().decode("utf-8")
                     if (smoke or startup_runtime) and relative.as_posix() == "main.lua":
@@ -82,6 +79,7 @@ def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_sm
                     game.write(path, relative.as_posix())
         game.writestr("web-solo.flag" if solo else "web-menu.flag", "browser-preview\n")
         if randseed:
+            game.writestr("web-randseed.flag", "randseed-release\n")
             audio_bridge = (ROOT / "tools" / "randseed_audio.lua").read_bytes()
             game.writestr("src/randseed_audio.lua", audio_bridge)
         if smoke or startup_runtime:
@@ -139,7 +137,26 @@ def randseed_output():
     return output
 
 
-def render_game_loader(runtime, game):
+def observe_randseed_package(loader):
+    # The pinned packager owns the single request and its IndexedDB cache.
+    hooks = {
+        "function fetchRemotePackage(packageName, packageSize, callback, errback) {":
+            "Module.slotboundProgress.selectPackage(false);",
+        "function fetchCachedPackage(db, packageName, callback, errback) {":
+            "Module.slotboundProgress.selectPackage(true);",
+        "xhr.onprogress = function(event) {":
+            "Module.slotboundProgress.archiveProgress(xhr, event);",
+        "var packageData = xhr.response;":
+            "if (!Module.slotboundProgress.archiveReceived(packageData?.byteLength)) return;",
+    }
+    for marker, observation in hooks.items():
+        if loader.count(marker) != 1:
+            raise ValueError(f"Expected one love.js package hook: {marker}")
+        loader = loader.replace(marker, f"{marker}\n      {observation}", 1)
+    return loader
+
+
+def render_game_loader(runtime, game, *, randseed=False):
     metadata = {
         "package_uuid": hashlib.sha256(game).hexdigest(),
         "remote_package_size": len(game),
@@ -147,14 +164,15 @@ def render_game_loader(runtime, game):
             {"filename": "/game.love", "start": 0, "end": len(game), "audio": False}
         ],
     }
-    return render(runtime_file(runtime, "src/game.js").decode(), {
+    loader = render(runtime_file(runtime, "src/game.js").decode(), {
         "{{{create_file_paths}}}": "",
         "{{{metadata}}}": json.dumps(metadata),
     })
+    return observe_randseed_package(loader) if randseed else loader
 
 
-def write_browser_files(output, runtime, game, html):
-    loader = render_game_loader(runtime, game)
+def write_browser_files(output, runtime, game, html, *, randseed=False):
+    loader = render_game_loader(runtime, game, randseed=randseed)
     output.mkdir(parents=True, exist_ok=True)
     (output / "theme").mkdir(exist_ok=True)
     for name in BROWSER_FILES:
@@ -171,17 +189,35 @@ def report_build(output, game):
     print(f"Built {output}: startup game data {len(game):,} bytes; published total {total:,} bytes")
 
 
+def inline_loader_source(name, element):
+    body = (ROOT / "tools" / name).read_text(encoding="utf-8")
+    if re.search(rf"</{element}(?:[\s/>]|$)", body, re.IGNORECASE):
+        raise ValueError(f"Unexpected HTML closing tag in {name}")
+    return body
+
+
+def loading_image_data(name):
+    asset = ROOT / "project/src/sprites/mainmenu" / name
+    return "data:image/png;base64," + base64.b64encode(asset.read_bytes()).decode("ascii")
+
+
 def build_randseed(package, game, output):
     template = (ROOT / "tools" / "randseed_index.html").read_text(encoding="utf-8")
-    html = render(template, {"{{game_data_bytes}}": str(len(game))})
+    style = render(inline_loader_source("randseed_loading.css", "style"), {
+        "{{loading_background}}": loading_image_data("mainbackground/main.png"),
+    })
+    html = render(template, {
+        "{{game_data_bytes}}": str(len(game)),
+        "{{loading_style}}": style,
+        "{{loading_logo}}": loading_image_data("logo.png"),
+        "{{runtime_bridge}}": inline_loader_source("randseed_runtime.js", "script"),
+        "{{loading_progress}}": inline_loader_source("randseed_progress.js", "script"),
+    })
     with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as runtime:
-        write_browser_files(output, runtime, game, html)
-    for name in ("randseed_runtime.js", "randseed_loading.css"):
-        (output / name).write_bytes((ROOT / "tools" / name).read_bytes())
-    menu_assets = ROOT / "project/src/sprites/mainmenu"
-    for name, source in RANDSEED_LOADING_ASSETS.items():
-        (output / name).write_bytes((menu_assets / source).read_bytes())
+        write_browser_files(output, runtime, game, html, randseed=True)
     emit_stage_music(output)
+    for name in LEGACY_RANDSEED_LOADER_FILES:
+        (output / name).unlink(missing_ok=True)
     report_build(output, game)
 
 

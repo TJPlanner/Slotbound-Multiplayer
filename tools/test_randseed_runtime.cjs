@@ -15,6 +15,7 @@ function fixture({ framed = true, ids = [gameId], origins = [origin] } = {}) {
   let timer;
   let muteFile;
   let time = 0;
+  let connections = 0;
   const gameWindow = {
     performance: { now: () => time },
     addEventListener(type, listener) { assert.equal(type, 'message'); receive = listener; },
@@ -25,13 +26,14 @@ function fixture({ framed = true, ids = [gameId], origins = [origin] } = {}) {
     postMessage(message, target) { sent.push({ message: JSON.parse(JSON.stringify(message)), target }); },
   } : gameWindow;
   const document = { head: { querySelectorAll: selector => (selector.includes('game-id') ? ids : origins).map(content => ({ content })) } };
-  const runtime = createRuntime(gameWindow, host, document);
+  const runtime = createRuntime(gameWindow, host, document, () => { connections++; });
   runtime.mountAudio({ FS_createDataFile(parent, name, data, read, write, canOwn) {
     assert.deepEqual([parent, name, read, write, canOwn], ['/', 'slotbound-host-mute', true, false, true]);
     muteFile = data;
   } });
   return {
     sent, runtime,
+    connections: () => connections,
     audio: () => String.fromCharCode(muteFile[0]),
     tick: () => timer?.(),
     advance(ms) { time += ms; },
@@ -45,12 +47,15 @@ const changed = (muted, fields) => ({ type: 'RANDSEED_RUNTIME_EVENT', event: 'st
 test('trusted host gets the canonical handshake, viewport and one ready event after the actual menu', () => {
   const f = fixture();
   assert.equal(f.audio(), '1');
+  assert.equal(f.connections(), 0);
   assert.deepEqual(f.sent, [{ target: origin, message: {
     type: 'RANDSEED_RUNTIME_READY', protocol, version: 1, gameId, readinessMode: 'document',
   } }]);
   f.reply(init(false));
+  f.reply(init(false));
   f.tick();
   assert.equal(f.audio(), '0');
+  assert.equal(f.connections(), 1);
   assert.deepEqual(f.sent.at(-1), { target: origin, message: {
     type: 'RANDSEED_RUNTIME_VIEWPORT', protocol, version: 1, gameId,
     viewport: { designWidth: 1280, designHeight: 720, resizeMode: 'responsive' },
@@ -73,7 +78,9 @@ test('state cannot change before valid INIT or through a wrong origin, frame, ga
   f.reply(init('false'));
   assert.equal(f.sent.length, 1);
   assert.equal(f.audio(), '1');
+  assert.equal(f.connections(), 0);
   f.reply(init(true));
+  assert.equal(f.connections(), 1);
   f.reply(changed(false), { origin: 'https://other.example' });
   f.reply(changed(false), { source: {} });
   f.reply(changed(false, { gameId: 'wrong-id' }));
@@ -135,5 +142,6 @@ test('standalone and ambiguous or invalid host metadata preserve local audio and
     f.tick();
     assert.deepEqual(f.sent, []);
     assert.equal(f.audio(), '0');
+    assert.equal(f.connections(), 0);
   }
 });
