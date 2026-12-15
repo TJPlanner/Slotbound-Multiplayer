@@ -13,27 +13,37 @@
   <main id="startup" aria-label="Slotbound startup">
     <section class="loading-panel">
       <img class="loading-logo" src="loading-logo.png" alt="Slotbound" width="160" height="60">
+      <ol id="loading-steps" class="loading-steps" aria-label="Startup stages">
+        <li aria-current="step">Engine</li>
+        <li>Game files</li>
+        <li>Menu</li>
+      </ol>
       <div class="loading-readout">
-        <p id="status" role="status">Loading game files…</p>
+        <p id="status" role="status">Loading the game engine…</p>
         <span id="percentage" aria-hidden="true"></span>
       </div>
-      <progress id="archive-progress" aria-label="Game files loaded"></progress>
+      <div id="loading-meter" class="loading-meter">
+        <progress id="archive-progress" aria-label="Startup activity"></progress>
+        <span class="loading-activity" aria-hidden="true"></span>
+      </div>
       <button id="retry" type="button" hidden>Retry</button>
     </section>
   </main>
   <script src="randseed_runtime.js"></script>
+  <script src="randseed_progress.js"></script>
   <script>
     const canvas = document.querySelector('#canvas');
     const startup = document.querySelector('#startup');
     const status = document.querySelector('#status');
     const retry = document.querySelector('#retry');
-    const progress = document.querySelector('#archive-progress');
-    const percentage = document.querySelector('#percentage');
+    const meter = document.querySelector('#loading-meter');
+    const steps = document.querySelector('#loading-steps');
     const archiveSize = {{game_data_bytes}};
     const idleTimeout = 120000;
     let ready = false;
     let failed = false;
     let runtime;
+    let progress;
     let deadline = setTimeout(showFailure, idleTimeout);
 
     function showFailure() {
@@ -43,25 +53,30 @@
       delete canvas.dataset.ready;
       startup.hidden = false;
       status.textContent = ready ? 'The game stopped. Retry to restart.' : 'Could not load the game.';
-      progress.hidden = true;
-      percentage.hidden = true;
+      progress?.stop();
+      meter.hidden = true;
+      steps.hidden = true;
+      document.querySelector('#percentage').hidden = true;
       retry.hidden = false;
     }
 
-    function showArchiveProgress(loaded) {
-      progress.max = archiveSize;
-      progress.value = loaded;
-      percentage.textContent = `${Math.floor(100 * loaded / archiveSize)}%`;
-      if (loaded < archiveSize) return;
-      status.textContent = 'Preparing the menu and music…';
+    function resetDeadline() {
+      if (ready || failed) return;
+      clearTimeout(deadline);
+      deadline = setTimeout(showFailure, idleTimeout);
     }
 
     function handleOutput(message) {
       console.log(message);
       if (message.startsWith('SLOTBOUND_WEB_ERROR ')) showFailure();
+      if (message === 'SLOTBOUND_WEB_MENU_OPENING') {
+        progress.openMenu();
+        resetDeadline();
+      }
       if (failed || ready || !message.startsWith('SLOTBOUND_WEB_MENU_READY ')) return;
       ready = true;
       clearTimeout(deadline);
+      progress.stop();
       startup.hidden = true;
       canvas.dataset.ready = '';
       runtime.markReady();
@@ -99,18 +114,18 @@
       print: handleOutput,
       printErr: console.error.bind(console),
       onAbort: showFailure,
-      preRun: [() => runtime.mountAudio(Module)],
-      onRuntimeInitialized() {
-        if (!failed && this.finishedDataFileDownloads === 1) showArchiveProgress(archiveSize);
+      // The pinned Emscripten runtime defers its main entry point when this hook is present.
+      setStatus(message) {
+        if (message === 'Running...') resetDeadline();
       },
-      setStatus() {
-        if (ready || failed) return;
-        const download = this.dataFileDownloads?.['game.data'];
-        if (download?.total === archiveSize && runtime.reportLoadingProgress(download.loaded, archiveSize)) {
-          showArchiveProgress(download.loaded);
-          clearTimeout(deadline);
-          deadline = setTimeout(showFailure, idleTimeout);
-        }
+      preRun: [() => {
+        runtime.mountAudio(Module);
+        progress.checkPackage();
+        resetDeadline();
+      }],
+      onRuntimeInitialized() {
+        progress.startMenu();
+        resetDeadline();
       },
     };
 
@@ -128,12 +143,30 @@
       for (const src of ['web_stage_music.js', 'game.js', 'love.js']) {
         await loadScript(src);
         if (failed) return;
+        resetDeadline();
       }
+      progress.startEngine();
       await Love(Module);
     }
 
     try {
       runtime = createRandseedRuntime(window, parent, document);
+      progress = createSlotboundProgress(status, document.querySelector('#percentage'),
+        document.querySelector('#archive-progress'), steps.children, archiveSize, bytes => {
+          runtime.reportLoadingProgress(bytes, archiveSize);
+          resetDeadline();
+        });
+      Module.slotboundProgress = {
+        selectPackage: progress.selectPackage,
+        archiveProgress(xhr, event) {
+          if (progress.archiveProgress(xhr, event)) resetDeadline();
+        },
+        archiveReceived(bytes) {
+          if (progress.archiveReceived(bytes)) return true;
+          showFailure();
+          return false;
+        },
+      };
       // The inline loader may render as soon as the Player Shell sees document load.
       window.addEventListener('load', () => startGame().catch(showFailure), { once: true });
     } catch {

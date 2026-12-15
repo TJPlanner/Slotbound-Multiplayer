@@ -52,6 +52,12 @@ end
 
 primeMenuMusic()
 
+local load = love.load
+function love.load(...)
+	load(...)
+	print("SLOTBOUND_WEB_MENU_OPENING")
+end
+
 local function cueMenuMusic()
 	local source = MainMenuBgm.src
 	if not source then

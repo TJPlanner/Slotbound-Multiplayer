@@ -22,16 +22,18 @@ class RandSeedWebTests(unittest.TestCase):
         self.assertIn(build_web_menu.RANDSEED_PAGE_MARKER.decode(), html)
         self.assertIn('<canvas id="canvas" width="1280" height="720"', html)
         self.assertIn('role="status"', html)
-        self.assertIn('<progress id="archive-progress" aria-label="Game files loaded"></progress>', html)
+        self.assertIn('<progress id="archive-progress" aria-label="Startup activity"></progress>', html)
+        self.assertIn('<ol id="loading-steps" class="loading-steps" aria-label="Startup stages">', html)
         self.assertIn('href="randseed_loading.css"', html)
         self.assertIn('src="randseed_runtime.js"', html)
+        self.assertIn('src="randseed_progress.js"', html)
         self.assertIn(f"const archiveSize = {(dist / 'game.data').stat().st_size};", html)
         self.assertIn("addEventListener('load', () => startGame()", html)
         self.assertNotRegex(html, r"<h1\b|<footer\b|Go Fullscreen|Powered By|Built with|loadingCanvas")
         expected = {
             "index.html", "icon.png", "game.js", "game.data", "love.js", "love.wasm",
             "theme/love.css", "theme/bg.png", "web_stage_music.js", "LOVEJS-LICENSE.txt", "randseed_runtime.js",
-            "randseed_loading.css", *build_web_menu.RANDSEED_LOADING_ASSETS,
+            "randseed_loading.css", "randseed_progress.js", *build_web_menu.RANDSEED_LOADING_ASSETS,
         }
         for name, original in build_web_menu.RANDSEED_LOADING_ASSETS.items():
             self.assertEqual((dist / name).read_bytes(), (root / "project/src/sprites/mainmenu" / original).read_bytes())
@@ -46,6 +48,10 @@ class RandSeedWebTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         stage_bridge = (dist / "web_stage_music.js").read_text(encoding="utf-8")
         self.assertIn(json.dumps(music), stage_bridge)
+        loader = (dist / "game.js").read_text(encoding="utf-8")
+        for hook in ("selectPackage(false)", "selectPackage(true)", "archiveProgress(xhr, event)",
+                     "archiveReceived(packageData?.byteLength)"):
+            self.assertEqual(loader.count(f"Module.slotboundProgress.{hook}"), 1)
         with (dist / "love.wasm").open("rb") as wasm:
             self.assertEqual(wasm.read(4), b"\0asm")
         with ZipFile(dist / "game.data") as archive:
@@ -72,6 +78,10 @@ class RandSeedWebTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "Move other build outputs aside"):
                         build_web_menu.randseed_output()
                     self.assertEqual(path.read_bytes(), b"keep")
+
+    def test_package_hook_fails_on_template_drift(self):
+        with self.assertRaisesRegex(ValueError, "Expected one love.js package hook"):
+            build_web_menu.observe_randseed_package("unrecognized package loader")
 
     def test_symlink_is_never_reused(self):
         with TemporaryDirectory() as directory:

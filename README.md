@@ -84,8 +84,10 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 
 The RandSeed workflow runs this build and uses `dist/index.html` and its
 relative browser assets. The game canvas keeps a 16:9 aspect ratio and fits the
-available Player Shell area. Slotbound's loading screen reports the measured
-archive download and prepares the menu soundtrack from that same archive.
+available Player Shell area. Slotbound's loading screen shows each startup
+stage and reports the measured archive download when an intermediate byte
+count is available. Cached launches advance through the same stages without
+a download percentage. The menu soundtrack comes from that same archive.
 The menu opens even if audio is unavailable. Your browser may require an
 interaction with the game before playing audio. The Player Shell fullscreen
 and mute controls apply to the game. Host mute covers music and sound effects

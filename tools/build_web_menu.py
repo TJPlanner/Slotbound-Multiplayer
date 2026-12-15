@@ -32,7 +32,7 @@ RANDSEED_LOADING_ASSETS = {
 }
 RANDSEED_FILES = frozenset((*BROWSER_FILES, "LOVEJS-LICENSE.txt", "icon.png",
                            "index.html", "game.js", "game.data", "web_stage_music.js", "randseed_runtime.js",
-                           "randseed_loading.css", *RANDSEED_LOADING_ASSETS))
+                           "randseed_loading.css", "randseed_progress.js", *RANDSEED_LOADING_ASSETS))
 STAGE_ASSET = re.compile(r"stage-music/stage[1-6]-[a-f0-9]{64}\.mp3")
 
 
@@ -139,7 +139,26 @@ def randseed_output():
     return output
 
 
-def render_game_loader(runtime, game):
+def observe_randseed_package(loader):
+    # The pinned packager owns the single request and its IndexedDB cache.
+    hooks = {
+        "function fetchRemotePackage(packageName, packageSize, callback, errback) {":
+            "Module.slotboundProgress.selectPackage(false);",
+        "function fetchCachedPackage(db, packageName, callback, errback) {":
+            "Module.slotboundProgress.selectPackage(true);",
+        "xhr.onprogress = function(event) {":
+            "Module.slotboundProgress.archiveProgress(xhr, event);",
+        "var packageData = xhr.response;":
+            "if (!Module.slotboundProgress.archiveReceived(packageData?.byteLength)) return;",
+    }
+    for marker, observation in hooks.items():
+        if loader.count(marker) != 1:
+            raise ValueError(f"Expected one love.js package hook: {marker}")
+        loader = loader.replace(marker, f"{marker}\n      {observation}", 1)
+    return loader
+
+
+def render_game_loader(runtime, game, *, randseed=False):
     metadata = {
         "package_uuid": hashlib.sha256(game).hexdigest(),
         "remote_package_size": len(game),
@@ -147,14 +166,15 @@ def render_game_loader(runtime, game):
             {"filename": "/game.love", "start": 0, "end": len(game), "audio": False}
         ],
     }
-    return render(runtime_file(runtime, "src/game.js").decode(), {
+    loader = render(runtime_file(runtime, "src/game.js").decode(), {
         "{{{create_file_paths}}}": "",
         "{{{metadata}}}": json.dumps(metadata),
     })
+    return observe_randseed_package(loader) if randseed else loader
 
 
-def write_browser_files(output, runtime, game, html):
-    loader = render_game_loader(runtime, game)
+def write_browser_files(output, runtime, game, html, *, randseed=False):
+    loader = render_game_loader(runtime, game, randseed=randseed)
     output.mkdir(parents=True, exist_ok=True)
     (output / "theme").mkdir(exist_ok=True)
     for name in BROWSER_FILES:
@@ -175,8 +195,8 @@ def build_randseed(package, game, output):
     template = (ROOT / "tools" / "randseed_index.html").read_text(encoding="utf-8")
     html = render(template, {"{{game_data_bytes}}": str(len(game))})
     with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as runtime:
-        write_browser_files(output, runtime, game, html)
-    for name in ("randseed_runtime.js", "randseed_loading.css"):
+        write_browser_files(output, runtime, game, html, randseed=True)
+    for name in ("randseed_runtime.js", "randseed_loading.css", "randseed_progress.js"):
         (output / name).write_bytes((ROOT / "tools" / name).read_bytes())
     menu_assets = ROOT / "project/src/sprites/mainmenu"
     for name, source in RANDSEED_LOADING_ASSETS.items():
