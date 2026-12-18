@@ -14,3 +14,5 @@ analysis/verify_smoke_report.lua
 analysis/source_equivalence_report.json
 __pycache__/
 *.pyc
+
+/node_modules/

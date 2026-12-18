@@ -5,7 +5,7 @@ import base64
 import hashlib
 import io
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import tarfile
 from urllib.request import urlopen
@@ -19,8 +19,8 @@ RUNTIME_SHA512 = (
     "NLMD2GpIHOCsflgulr18p4+Crizfixgo5ZMbJmDrqVuR7jdketbUDL7X+"
     "LCR2o2uMkVU8ZwXnRwT86S7A75yhA=="
 )
-SDK_URL = "https://registry.npmjs.org/@randseed/game-sdk/-/game-sdk-0.13.0.tgz"
-SDK_SHA512 = "26T7hdu35E4iJcks8oHVCYOI7qffkO/bt6/9a0FYntLlBoZdyGbpkM9o27nFvrIUM5W54pvuAiiSvH3Hn7kxtw=="
+SDK_NAME = "@randseed/game-sdk"
+SDK_INSTALL = f"node_modules/{SDK_NAME}"
 DIST = ROOT / "dist" / "web-menu"
 SOLO_TITLE = "Slotbound - Solo Preview"
 RANDSEED_PAGE_MARKER = b'<meta name="slotbound-build" content="randseed">'
@@ -44,15 +44,52 @@ def read_runtime(tarball):
     return package
 
 
+def sdk_archive_files(tarball, lock):
+    package = tarball.read_bytes()
+    digest = base64.b64encode(hashlib.sha512(package).digest()).decode()
+    if lock["integrity"] != f"sha512-{digest}":
+        raise ValueError(f"game-sdk {lock['version']} package integrity check failed")
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as archive:
+        for member in archive:
+            path = PurePosixPath(member.name)
+            if (path.as_posix() != member.name or path.parts[:1] != ("package",)
+                    or ".." in path.parts or "\\" in member.name or ":" in member.name
+                    or not (member.isfile() or member.isdir())):
+                raise ValueError(f"Unexpected game-sdk archive entry: {member.name}")
+            if member.isfile():
+                relative = path.relative_to("package")
+                if relative.as_posix() in {"LICENSE", "package.json"} or (
+                        relative.parts[:1] == ("dist",) and relative.suffix == ".js"):
+                    if relative in files:
+                        raise ValueError(f"Duplicate game-sdk archive entry: {member.name}")
+                    files[relative] = archive.extractfile(member).read()
+    return files
+
+
+def sdk_installed_files(package):
+    if not (package / "package.json").is_file():
+        raise ValueError("Run npm ci before building with the game SDK.")
+    dist = package / "dist"
+    files = {}
+    for path in (package, dist, package / "package.json", package / "LICENSE", *dist.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"Unexpected game-sdk symlink: {path.relative_to(package)}")
+        if path.is_file() and (path.parent == package or path.suffix == ".js"):
+            files[PurePosixPath(path.relative_to(package).as_posix())] = path.read_bytes()
+    return files
+
+
 def read_sdk(tarball):
-    if tarball:
-        package = tarball.read_bytes()
-    else:
-        with urlopen(SDK_URL, timeout=30) as response:
-            package = response.read()
-    if base64.b64encode(hashlib.sha512(package).digest()).decode() != SDK_SHA512:
-        raise ValueError("game-sdk 0.13.0 package integrity check failed")
-    return package
+    lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))["packages"][SDK_INSTALL]
+    files = sdk_archive_files(tarball, lock) if tarball else sdk_installed_files(ROOT / SDK_INSTALL)
+    manifest = json.loads(files.pop(PurePosixPath("package.json"), b"{}"))
+    if manifest.get("name") != SDK_NAME or manifest.get("version") != lock["version"]:
+        raise ValueError(f"Expected npm {SDK_NAME}@{lock['version']}. Run npm ci before building.")
+    if not {PurePosixPath("dist/index.js"), PurePosixPath("LICENSE")}.issubset(files):
+        raise ValueError("Missing game-sdk browser entry point or license")
+    return {path.relative_to("dist") if path.parts[0] == "dist" else path: data
+            for path, data in files.items()}
 
 
 def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_smoke=False, writable=False, writable_smoke=False, *, randseed=False):
@@ -268,20 +305,19 @@ def build_preview(package, game, solo, smoke, startup_smoke=False, sdk=None, wri
             (output / "web_pas_startup_smoke.js").write_text(STARTUP_SMOKE_JS, encoding="utf-8")
         if sdk:
             emit_sdk(output, sdk)
+            for name in ("web_pas_runtime_startup.mjs", "web_pas_storage.mjs", "web_pas_codec.mjs"):
+                (output / name).write_bytes((ROOT / "tools" / name).read_bytes())
     report_build(output, game)
 
 
-def emit_sdk(output, package):
+def emit_sdk(output, files):
     sdk_dir = output / "sdk"
-    sdk_dir.mkdir(exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as archive:
-        for member in archive.getmembers():
-            path = Path(member.name)
-            if member.isfile() and path.parent.as_posix() == "package/dist" and path.suffix == ".js":
-                (sdk_dir / path.name).write_bytes(archive.extractfile(member).read())
-        (sdk_dir / "LICENSE").write_bytes(runtime_file(archive, "LICENSE"))
-    for name in ("web_pas_runtime_startup.mjs", "web_pas_storage.mjs", "web_pas_codec.mjs"):
-        (output / name).write_bytes((ROOT / "tools" / name).read_bytes())
+    for relative, data in files.items():
+        path = sdk_dir / relative
+        if output.is_symlink() or any((sdk_dir / part).is_symlink() for part in (relative, *relative.parents)):
+            raise ValueError(f"Unexpected game-sdk output symlink: {path.relative_to(output)}")
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(data)
 
 
 def emit_stage_music(output):
@@ -340,7 +376,7 @@ STARTUP_SMOKE_JS = """
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-tarball", type=Path, help="Use a local love.js 11.4.1 npm tarball")
-    parser.add_argument("--sdk-tarball", type=Path, help="Use a local game-sdk 0.13.0 npm tarball")
+    parser.add_argument("--sdk-tarball", type=Path, help="Use a local npm tarball matching the locked game SDK")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--solo", action="store_true", help="Allow local gameplay")
     mode.add_argument("--randseed", action="store_true", help="Export the local solo game to dist for RandSeed")
