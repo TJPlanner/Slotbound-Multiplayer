@@ -314,7 +314,7 @@ def emit_sdk(output, files):
     sdk_dir = output / "sdk"
     for relative, data in files.items():
         path = sdk_dir / relative
-        if output.is_symlink() or any((sdk_dir / part).is_symlink() for part in (relative, *relative.parents)):
+        if sdk_dir.is_symlink() or any((sdk_dir / part).is_symlink() for part in (relative, *relative.parents)):
             raise ValueError(f"Unexpected game-sdk output symlink: {path.relative_to(output)}")
         path.parent.mkdir(exist_ok=True, parents=True)
         path.write_bytes(data)
