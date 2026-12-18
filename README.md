@@ -83,8 +83,13 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
 The RandSeed workflow runs this build and uses `dist/index.html` and its
-relative browser assets. The game canvas keeps a 16:9 aspect ratio and fits the
-available Player Shell area. Slotbound's loading screen shows each startup
+relative browser assets. The release connects through Slotbound's existing
+communication bridge. To check compatibility with the npm-locked
+`RuntimeHostBridge`, run `node --test tools/test_randseed_runtime.cjs` after
+`npm ci`. The opt-in PAS previews use the npm SDK's `RuntimeClient` directly.
+
+The game canvas keeps a 16:9 aspect ratio and fits the available Player Shell
+area. Slotbound's loading screen shows each startup
 stage and reports the measured archive download when an intermediate byte
 count is available. Cached launches advance through the same stages without
 a download percentage. The loading screen is part of the first document, and
@@ -151,8 +156,9 @@ SLOTBOUND_WEB_PAS_RUNTIME=1 node --test --test-name-pattern='RuntimeClient PAS s
 node --test tools/test_web_pas_storage.mjs
 ```
 
-For offline reproducibility, pass `--runtime-tarball` for love.js and
-`--sdk-tarball` for the pinned game-sdk 0.13.0 archive. This artifact reads
+Run `npm ci` before building this preview. For offline builds, pass
+`--runtime-tarball` for love.js and `--sdk-tarball` with the SDK npm archive
+that matches `package-lock.json`. This artifact reads
 and restores the auto slot before reporting ready; writes remain disabled.
 Rejected native startup ends before menu initialization and offers reload and
 retry. The browser test retries malformed data with a valid second read.
