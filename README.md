@@ -83,8 +83,13 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
 The RandSeed workflow runs this build and uses `dist/index.html` and its
-relative browser assets. The game canvas keeps a 16:9 aspect ratio and fits the
-available Player Shell area. Slotbound's loading screen shows each startup
+relative browser assets. The release connects through Slotbound's existing
+communication bridge. To check compatibility with the npm-locked
+`RuntimeHostBridge`, run `node --test tools/test_randseed_runtime.cjs` after
+`npm ci`. The opt-in PAS previews use the npm SDK's `RuntimeClient` directly.
+
+The game canvas keeps a 16:9 aspect ratio and fits the available Player Shell
+area. Slotbound's loading screen shows each startup
 stage and reports the measured archive download when an intermediate byte
 count is available. Cached launches advance through the same stages without
 a download percentage. The loading screen is part of the first document, and
