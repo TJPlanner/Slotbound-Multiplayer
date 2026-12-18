@@ -83,7 +83,7 @@ function serve(request, response, directory = output) {
   }
   const type = assets[request.url] || ((soloSmoke || startupSmoke || runtimeStartup) && /^\/stage-music\/stage[1-6]-[a-f0-9]{64}\.mp3$/.test(request.url) ? "audio/mpeg" : null)
     || ((soloSmoke || startupSmoke || runtimeStartup) && request.url === "/web_stage_music.js" ? "text/javascript" : null)
-    || (runtimeStartup && /^\/sdk\/[a-zA-Z0-9]+\.js$/.test(request.url) ? "text/javascript" : null)
+    || (runtimeStartup && /^\/sdk\/(?:[a-zA-Z0-9]+\/)*[a-zA-Z0-9]+\.js$/.test(request.url) ? "text/javascript" : null)
     || (runtimeStartup && /^\/web_pas_(?:runtime_startup|storage|codec)\.mjs$/.test(request.url) ? "text/javascript" : null)
     || (startupSmoke && request.url === "/web_pas_startup_smoke.js" ? "text/javascript" : null);
   if (!type) {

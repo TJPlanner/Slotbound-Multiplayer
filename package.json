@@ -4,5 +4,8 @@
   "private": true,
   "scripts": {
     "build": "python3 tools/build_web_menu.py --randseed"
+  },
+  "dependencies": {
+    "@randseed/game-sdk": "0.16.6"
   }
 }

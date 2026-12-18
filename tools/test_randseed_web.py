@@ -1,10 +1,12 @@
 """Verify the artifact produced by npm run build."""
 
-from base64 import b64decode
-from hashlib import sha256
+from base64 import b64decode, b64encode
+from hashlib import sha256, sha512
+from io import BytesIO
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
+from tarfile import TarInfo, open as open_tar
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -122,6 +124,50 @@ class RandSeedWebTests(unittest.TestCase):
                 (output / "index.html").write_bytes(header)
                 with patch.object(build_web_menu, "DIST", output / "web-menu"):
                     self.assertEqual(build_web_menu.randseed_output(), output)
+
+
+    def test_pas_sdk_preserves_nested_npm_modules_and_license(self):
+        sdk = build_web_menu.read_sdk(None)
+        installed = build_web_menu.ROOT / build_web_menu.SDK_INSTALL
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            build_web_menu.emit_sdk(output, sdk)
+            actual = {path.relative_to(output / "sdk").as_posix()
+                      for path in (output / "sdk").rglob("*") if path.is_file()}
+            expected = {"LICENSE", *(path.relative_to(installed / "dist").as_posix()
+                                     for path in (installed / "dist").rglob("*.js"))}
+            self.assertEqual(actual, expected)
+            for name in expected:
+                original = installed / name if name == "LICENSE" else installed / "dist" / name
+                self.assertEqual((output / "sdk" / name).read_bytes(), original.read_bytes())
+            self.assertIn("runtimeProtocol/runtimeClient.js", actual)
+
+    def test_sdk_archive_rejects_wrong_integrity_unsafe_paths_and_links(self):
+        with TemporaryDirectory() as directory:
+            package = Path(directory) / "sdk.tgz"
+            for name, symlink in [("package/dist/../../escape.js", False), ("package/dist/index.js", True)]:
+                with self.subTest(name=name, symlink=symlink):
+                    with open_tar(package, "w:gz") as archive:
+                        member = TarInfo(name)
+                        if symlink:
+                            member.type = b"2"
+                            member.linkname = "/outside.js"
+                        archive.addfile(member, BytesIO())
+                    with self.assertRaisesRegex(ValueError, "integrity check failed"):
+                        build_web_menu.sdk_archive_files(package, {"version": "0.16.6", "integrity": ""})
+                    digest = b64encode(sha512(package.read_bytes()).digest()).decode()
+                    with self.assertRaisesRegex(ValueError, "Unexpected game-sdk archive entry"):
+                        build_web_menu.sdk_archive_files(package, {"version": "0.16.6", "integrity": f"sha512-{digest}"})
+
+    def test_sdk_emitter_refuses_output_symlink(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            outside = root / "outside"
+            outside.mkdir()
+            (root / "sdk").symlink_to(outside, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "Unexpected game-sdk output symlink"):
+                build_web_menu.emit_sdk(root, {PurePosixPath("runtimeProtocol/index.js"): b"export {}"})
+            self.assertEqual(list(outside.iterdir()), [])
 
 
 if __name__ == "__main__":
