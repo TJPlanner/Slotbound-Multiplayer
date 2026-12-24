@@ -1,4 +1,4 @@
-# randseed-workflow-version: 18
+# randseed-workflow-version: 19
 name: Deploy to RandSeed Sandbox
 
 on:
@@ -109,6 +109,17 @@ jobs:
           const runtimeTier = (config.runtime && (config.runtime.spec || config.runtime.tier)) || 'lite';
           const inactivityTimeout = (config.runtime && (config.runtime.inactivityTimeoutSeconds || (config.runtime.inactivity_timeout_ms ? Math.round(config.runtime.inactivity_timeout_ms / 1000) : 300))) || 300;
           const enableInternet = Boolean(config.runtime && (config.runtime.enableInternet || config.runtime.enable_internet));
+          const room = config.room;
+          if (room !== undefined && (!room || typeof room !== 'object' || Array.isArray(room)
+            || Object.keys(room).some(key => key !== 'allocationPolicy'))) {
+            console.error('randseed.fullstack.json room must be an object with an optional allocationPolicy');
+            process.exit(1);
+          }
+          const allocationPolicy = room?.allocationPolicy === undefined ? 'open' : room.allocationPolicy;
+          if (allocationPolicy !== 'open' && allocationPolicy !== 'matchmaking') {
+            console.error('randseed.fullstack.json room.allocationPolicy must be open or matchmaking');
+            process.exit(1);
+          }
 
           // Validate that configured paths stay within the repository
           if (frontendBuildDir.includes('..') || path.isAbsolute(frontendBuildDir)) {
@@ -146,6 +157,7 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `runtime_tier=${runtimeTier}\n`);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `inactivity_timeout=${inactivityTimeout}\n`);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `enable_internet=${enableInternet}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `room_allocation_policy=${allocationPolicy}\n`);
           NODE
 
       # Step 4: Set up Node.js
@@ -1249,6 +1261,7 @@ jobs:
           BACKEND_ENTRYPOINT: ${{ steps.detect_mode.outputs.backend_entrypoint || '' }}
           BACKEND_PORT: ${{ steps.detect_mode.outputs.backend_port || 8080 }}
           RUNTIME_TIER: ${{ steps.detect_mode.outputs.runtime_tier || 'lite' }}
+          ROOM_ALLOCATION_POLICY: ${{ steps.detect_mode.outputs.room_allocation_policy }}
           INACTIVITY_TIMEOUT: ${{ steps.detect_mode.outputs.inactivity_timeout || 300 }}
           ENABLE_INTERNET: ${{ steps.detect_mode.outputs.enable_internet || 'false' }}
           SDK_REPORT_PATH: /tmp/randseed-sdk-adoption-report.json
@@ -1278,6 +1291,10 @@ jobs:
           }
 
           if (isFullstack) {
+            const allocationPolicy = process.env.ROOM_ALLOCATION_POLICY;
+            if (allocationPolicy !== 'open' && allocationPolicy !== 'matchmaking') {
+              throw new Error('Missing or invalid release room allocation policy');
+            }
             const backendConfig = { port: Number(process.env.BACKEND_PORT) };
             if (process.env.BACKEND_RUNTIME) backendConfig.runtime = process.env.BACKEND_RUNTIME;
             if (process.env.BACKEND_ENTRYPOINT) backendConfig.entrypoint = process.env.BACKEND_ENTRYPOINT;
@@ -1295,6 +1312,7 @@ jobs:
               image_digest: process.env.BACKEND_IMAGE_DIGEST,
               config: {
                 backend: backendConfig,
+                room: { allocationPolicy },
                 runtime: {
                   tier: process.env.RUNTIME_TIER,
                   inactivity_timeout_seconds: Number(process.env.INACTIVITY_TIMEOUT),
