@@ -110,6 +110,43 @@ def read_sdk(tarball):
             for path, data in files.items()}
 
 
+WEB_HOME_MENU = "src/ui/mainmenu.lua"
+WEB_HOME_MENU_CHANGES = {
+    'quit entry': (
+        ',\n\t{\n\t\tid = "exit",\n\t\ttextKey = "menu_exit"\n\t}\n}',
+        '\n}',
+    ),
+    'row layout': (
+        'local v24 = math.floor(v9 + (i - 1) * gap + v13 / 2 + menuButtonsOffsetY)',
+        'local v24 = math.floor(v9 + (i - 0.5) * gap + v13 / 2 + menuButtonsOffsetY)',
+    ),
+}
+
+
+def adapt_web_home_menu(source):
+    newline = "\r\n" if "\r\n" in source else "\n"
+    for label, (marker, replacement) in WEB_HOME_MENU_CHANGES.items():
+        marker = marker.replace("\n", newline)
+        if source.count(marker) != 1:
+            raise ValueError(f"Expected one web home menu {label} in {WEB_HOME_MENU}")
+        source = source.replace(marker, replacement.replace("\n", newline), 1)
+    return source
+
+
+def read_game_lua(path, relative, *, include_smoke, randseed):
+    source = path.read_bytes().decode("utf-8")
+    name = relative.as_posix()
+    if name == WEB_HOME_MENU:
+        # Remove the native Quit button from both rendering and input in browser archives.
+        source = adapt_web_home_menu(source)
+    if name == "main.lua":
+        if include_smoke:
+            source += '\nassert(love.filesystem.load("web-solo-smoke.lua"))()\n'
+        if randseed:
+            source += '\nrequire("src.randseed_audio")\n'
+    return normalize_table_keys(source, relative)
+
+
 def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_smoke=False, writable=False, writable_smoke=False, *, randseed=False):
     project = ROOT / "project"
     archive = io.BytesIO()
@@ -122,16 +159,14 @@ def build_game(solo, smoke, startup_smoke=False, startup_runtime=False, write_sm
                 continue
             if solo and relative.as_posix() in STAGES:
                 continue
-            if path.is_file() and path.name not in {"web-menu.flag", "web-solo.flag", "web-randseed.flag"} and path.suffix not in {".dll", ".exe", ".log"}:
-                if path.suffix == ".lua":
-                    text = path.read_bytes().decode("utf-8")
-                    if (smoke or startup_runtime) and relative.as_posix() == "main.lua":
-                        text += '\nassert(love.filesystem.load("web-solo-smoke.lua"))()\n'
-                    if randseed and relative.as_posix() == "main.lua":
-                        text += '\nrequire("src.randseed_audio")\n'
-                    game.writestr(relative.as_posix(), normalize_table_keys(text, relative))
-                else:
-                    game.write(path, relative.as_posix())
+            if (not path.is_file() or path.name in {"web-menu.flag", "web-solo.flag", "web-randseed.flag"}
+                    or path.suffix in {".dll", ".exe", ".log"}):
+                continue
+            if path.suffix == ".lua":
+                text = read_game_lua(path, relative, include_smoke=smoke or startup_runtime, randseed=randseed)
+                game.writestr(relative.as_posix(), text)
+            else:
+                game.write(path, relative.as_posix())
         game.writestr("web-solo.flag" if solo else "web-menu.flag", "browser-preview\n")
         if randseed:
             game.writestr("web-randseed.flag", "randseed-release\n")

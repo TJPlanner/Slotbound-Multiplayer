@@ -72,6 +72,49 @@ class RandSeedWebTests(unittest.TestCase):
             self.assertFalse(names.intersection(build_web_menu.STAGES))
             self.assertFalse(any(re.search(r"(^native/|\.(exe|dll)$|^web-(pas-|solo-smoke))", name) for name in names))
 
+    def test_release_home_menu_contains_only_play_and_settings(self):
+        name = build_web_menu.WEB_HOME_MENU
+        project = build_web_menu.ROOT / "project"
+        desktop = (project / name).read_text(encoding="utf-8")
+        desktop_buttons = desktop.split("M.buttons = {", 1)[1].split("\n}", 1)[0]
+        self.assertEqual(re.findall(r'id = "([^"]+)"', desktop_buttons), ["play", "settings", "exit"])
+
+        with ZipFile(build_web_menu.ROOT / "dist/game.data") as archive:
+            web = archive.read(name).decode("utf-8")
+        web_buttons = web.split("M.buttons = {", 1)[1].split("\n}", 1)[0]
+        self.assertEqual(re.findall(r'id = "([^"]+)"', web_buttons), ["play", "settings"])
+        self.assertIn("v9 + (i - 0.5) * gap + v13 / 2 + menuButtonsOffsetY", web)
+
+    def test_home_menu_adaptation_is_scoped_to_the_browser_archive_entry(self):
+        name = build_web_menu.WEB_HOME_MENU
+        source = (build_web_menu.ROOT / "project" / name).read_bytes()
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            home = root / "project" / name
+            home.parent.mkdir(parents=True)
+            home.write_bytes(source.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+            other = home.with_name("other.lua")
+            other.write_bytes(home.read_bytes())
+            with patch.object(build_web_menu, "ROOT", root):
+                package = build_web_menu.build_game(solo=False, smoke=False)
+            with ZipFile(BytesIO(package)) as archive:
+                expected_other = build_web_menu.normalize_table_keys(other.read_bytes().decode("utf-8"), Path("src/ui/other.lua"))
+                self.assertEqual(archive.read("src/ui/other.lua").decode("utf-8"), expected_other)
+                self.assertIn(b'textKey = "menu_settings"\r\n\t}\r\n}', archive.read(name))
+                self.assertNotIn(b'textKey = "menu_exit"', archive.read(name))
+            self.assertEqual(home.read_bytes(), other.read_bytes())
+
+    def test_home_menu_adaptation_rejects_missing_and_duplicate_anchors(self):
+        name = build_web_menu.WEB_HOME_MENU
+        source = (build_web_menu.ROOT / "project" / name).read_text(encoding="utf-8")
+        for label, (marker, _) in build_web_menu.WEB_HOME_MENU_CHANGES.items():
+            for replacement in ("", marker + marker):
+                with self.subTest(label=label, duplicate=bool(replacement)):
+                    drift = source.replace(marker, replacement, 1)
+                    self.assertRaisesRegex(
+                        ValueError, f"Expected one web home menu {label}", build_web_menu.adapt_web_home_menu, drift,
+                    )
+
     def test_other_builds_are_left_intact(self):
         for name in ("Slotbound.exe", "web-solo/index.html", "index.html"):
             with self.subTest(name=name), TemporaryDirectory() as directory:
