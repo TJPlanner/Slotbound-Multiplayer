@@ -5,16 +5,21 @@ import base64
 import hashlib
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import tarfile
+from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from web_lua_keys import normalize_table_keys
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME_URL = "https://registry.npmjs.org/love.js/-/love.js-11.4.1.tgz"
+RUNTIME_VERSION = "11.4.1"
+RUNTIME_ARCHIVE = f"love.js-{RUNTIME_VERSION}.tgz"
+RUNTIME_URL = f"https://registry.npmjs.org/love.js/-/{RUNTIME_ARCHIVE}"
 RUNTIME_SHA512 = (
     "NLMD2GpIHOCsflgulr18p4+Crizfixgo5ZMbJmDrqVuR7jdketbUDL7X+"
     "LCR2o2uMkVU8ZwXnRwT86S7A75yhA=="
@@ -33,14 +38,27 @@ RANDSEED_FILES = frozenset((*BROWSER_FILES, "LOVEJS-LICENSE.txt", "icon.png",
 STAGE_ASSET = re.compile(r"stage-music/stage[1-6]-[a-f0-9]{64}\.mp3")
 
 
+def pack_runtime_with_npm(node, npm):
+    with TemporaryDirectory(prefix="slotbound-runtime-") as directory:
+        subprocess.run([
+            node, npm, "pack", f"love.js@{RUNTIME_VERSION}", "--ignore-scripts",
+            "--prefer-offline", "--loglevel=warn", "--pack-destination", directory,
+        ], check=True, cwd=ROOT)
+        return (Path(directory) / RUNTIME_ARCHIVE).read_bytes()
+
+
 def read_runtime(tarball):
+    node = os.environ.get("npm_node_execpath")
+    npm = os.environ.get("npm_execpath")
     if tarball:
         package = tarball.read_bytes()
+    elif node and npm:
+        package = pack_runtime_with_npm(node, npm)
     else:
         with urlopen(RUNTIME_URL, timeout=30) as response:
             package = response.read()
     if base64.b64encode(hashlib.sha512(package).digest()).decode() != RUNTIME_SHA512:
-        raise ValueError("love.js 11.4.1 package integrity check failed")
+        raise ValueError(f"love.js {RUNTIME_VERSION} package integrity check failed")
     return package
 
 

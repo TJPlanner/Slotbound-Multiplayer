@@ -84,9 +84,18 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 
 The RandSeed workflow runs this build and uses `dist/index.html` and its
 relative browser assets. The release connects through Slotbound's existing
-communication bridge. To check compatibility with the npm-locked
+communication bridge. The npm lockfile pins `@randseed/game-sdk` for the
+compatibility checks and PAS previews. To check compatibility with the npm-locked
 `RuntimeHostBridge`, run `node --test tools/test_randseed_runtime.cjs` after
 `npm ci`. The opt-in PAS previews use the npm SDK's `RuntimeClient` directly.
+
+Run the RandSeed CLI preflight from the root of a trusted checkout on Linux
+with Node.js 22 or 24. It builds committed HEAD and runs the SDK compatibility
+scenario against the built release.
+
+```sh
+npx --yes @randseed/cli@0.2.4 preflight --json
+```
 
 The game canvas keeps a 16:9 aspect ratio and fits the available Player Shell
 area. Slotbound's loading screen shows each startup
@@ -148,7 +157,11 @@ SLOTBOUND_WEB_PAS_STARTUP_SMOKE=1 node --test --test-name-pattern='browser nativ
 node --test tools/test_web_pas_storage.mjs
 ```
 
-The separate read-only RuntimeClient startup artifact is built and checked with:
+The browser tests for the read-only RuntimeClient startup preview and the
+write tracer use the Play Worker document channel. Set
+`RANDSEED_RUNTIME_CHANNEL` to the absolute path of
+`worker/src/runtime-channel.js` in a trusted Gamecreator checkout before
+running those tests.
 
 ```sh
 python3 tools/build_web_menu.py --solo-pas-runtime
